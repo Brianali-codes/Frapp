@@ -138,6 +138,19 @@ Follow these steps to set up the development environment:
    This generates and android folder
    Navigate to the android/gradle-properties file and update the different architectures listed to your preference, defaults to a universal apk containing all 4 architectures.
 
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=brianali-codes%2Ffrapp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&legend=top-left" />
+ </picture>
+</a>
+
+
+
 ## License
 
 This project contains the GPL-3.0 LICENCE
