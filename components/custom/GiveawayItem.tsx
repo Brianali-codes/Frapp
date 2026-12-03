@@ -490,7 +490,7 @@ export default function GiveawayItem({
 
   const adaptiveBorderColor = isDark
     ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(0, 0, 0, 0.05)';
+    : 'rgba(0, 0, 0, 0.3)';
 
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
@@ -658,7 +658,7 @@ export default function GiveawayItem({
 
             <View className="flex-1 justify-between py-0.5">
               <View>
-                <ThemedText numberOfLines={1} className="font-montBlack text-base tracking-tight mb-1">
+                <ThemedText numberOfLines={1} className="font-montBlack text-sm tracking-tight mb-1">
                   {giveaway.title}
                 </ThemedText>
                 <ThemedText className="text-zinc-500 dark:text-zinc-400 text-[11px] leading-snug font-mont" numberOfLines={2}>
@@ -751,7 +751,7 @@ export default function GiveawayItem({
             </View>
 
             <View className="p-4">
-              <ThemedText numberOfLines={1} className="font-montBlack text-base tracking-tight mb-0.5">
+              <ThemedText numberOfLines={1} className="font-montBlack text-sm tracking-tight mb-0.5">
                 {giveaway.title}
               </ThemedText>
               <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont mb-3" numberOfLines={2}>
@@ -947,7 +947,7 @@ export default function GiveawayItem({
 
                 {giveaway.instructions ? (
                   <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                    <ThemedText className="font-montBold text-[11px] mb-1 text-purple-500">
+                    <ThemedText className="font-montBold text-[12px] mb-1 text-purple-500">
                       {t('giveaways.tracking.instructions_title')}
                     </ThemedText>
                     <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -956,7 +956,7 @@ export default function GiveawayItem({
                   </View>
                 ) : hasWorth && (
                   <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                    <ThemedText className="font-montBold text-[11px] mb-1 text-purple-500">
+                    <ThemedText className="font-montBold text-[12px] mb-1 text-purple-500">
                       {t('deals.breakdown_title')}
                     </ThemedText>
                     <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">

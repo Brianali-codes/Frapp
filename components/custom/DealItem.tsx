@@ -26,7 +26,6 @@ import ArrowCircleRight from 'iconsax-react-nativejs/dist/cjs/ArrowCircleRight';
 import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
 import ShareIcon from 'iconsax-react-nativejs/dist/cjs/Share';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
-import CalendarTick from 'iconsax-react-nativejs/dist/cjs/CalendarTick';
 import Game from 'iconsax-react-nativejs/dist/cjs/Game';
 import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
@@ -268,7 +267,7 @@ export default function DealItem({
 
   const adaptiveBorderColor = isDark
     ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(0, 0, 0, 0.05)';
+    : 'rgba(0, 0, 0, 0.3)';
 
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';

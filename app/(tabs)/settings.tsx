@@ -22,7 +22,6 @@ import Share from 'iconsax-react-nativejs/dist/cjs/Share';
 import Lock1 from 'iconsax-react-nativejs/dist/cjs/Lock1';
 import TickCircle from 'iconsax-react-nativejs/dist/cjs/TickCircle';
 import Warning2 from 'iconsax-react-nativejs/dist/cjs/Warning2';
-import Star from 'iconsax-react-nativejs/dist/cjs/Star';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
 import { useRouter } from 'expo-router';
 import notifee, { AuthorizationStatus, AndroidImportance } from '@notifee/react-native';

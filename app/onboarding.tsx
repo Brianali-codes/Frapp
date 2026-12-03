@@ -105,7 +105,7 @@ export default function OnboardingScreen() {
       {currentStep === 1 && (
         <View className="flex-1 justify-between my-auto py-4">
           <View className="items-center mt-4">
-            <View className="w-16 h-16 rounded-2xl overflow-hidden shadow-lg shadow-purple-500/20 mb-4 border border-purple-400/20">
+            <View className="w-16 h-16 rounded-3xl overflow-hidden shadow-lg shadow-purple-500/20 mb-4 border border-purple-400/20">
               <Image
                 source={require('@/assets/images/FRAPP_ICON1.png')}
                 style={{ width: '100%', height: '100%' }}
@@ -113,12 +113,12 @@ export default function OnboardingScreen() {
               />
             </View>
 
-            <ThemedText className="text-3xl font-montBlack tracking-tight text-center">
+            <ThemedText className="text-2xl font-montBlack tracking-tight text-center">
               {t('onboarding.welcome', { defaultValue: 'Welcome to Frapp' })}
             </ThemedText>
 
             <View className="bg-purple-500/10 px-3 py-1 rounded-full mt-2 border border-purple-500/20">
-              <ThemedText className="text-purple-500 font-montBold text-[11px] uppercase">
+              <ThemedText className="text-purple-500 font-montBold text-[10px] uppercase">
                 {t('onboarding.title2', { defaultValue: 'Giveaways and Deals in One Place' })}
               </ThemedText>
             </View>

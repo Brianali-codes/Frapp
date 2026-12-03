@@ -12,3 +12,8 @@ export const API_ENDPOINTS = {
   HighestSavings: `${CHEAPSHARK_BASE}/deals?sortBy=Savings`, // Deals sorted by best discount %
   GameSearch: `${CHEAPSHARK_BASE}/games`, // Requires '?title=name' appended dynamically when searching
 };
+
+
+
+
+

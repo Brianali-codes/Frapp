@@ -256,7 +256,9 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   const isDark = themeMode === 'dark';
   
   const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
-  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+   const adaptiveBorderColor = isDark
+    ? 'rgba(255, 255, 255, 0.08)'
+    : 'rgba(0, 0, 0, 0.3)';
   const placeholderBg = isDark ? '#27272a' : '#e4e4e7';
   const iconColor = isDark ? '#a78bfa' : '#7c3aed';
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';

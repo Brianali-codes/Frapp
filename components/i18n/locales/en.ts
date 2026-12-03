@@ -240,8 +240,8 @@ export const en = {
     december: "December"
   },
   onboarding: {
-    welcome: "Welcome to Frapp",
-    legalTitle: "Legal Agreements",
+    welcome: "Welcome to Frapp.",
+    legalTitle: "Legal Agreements.",
     legalSubtitle: "Please review the privacy conditions before accessing our global data sync pipelines.",
     title: "Track Video game giveaways and deals.",
     title2: "Video Game Giveaways and Deals",
@@ -252,7 +252,7 @@ export const en = {
     btnStep1: "Continue",
     btnStep2: "Get Started",
     versionLabel: "v1.1.6",
-    permissionsTitle: "App Permissions",
+    permissionsTitle: "App Permissions.",
     permissionsSubtitle: "Frapp requires access to your device's Notifications and Alarm permissions, Please grant the necessary permissions to ensure a seamless experience, Android 14+ devices may require you to allow Exact Alarm permissions.",
     pushTitle: "Push Notifications",
     pushDesc: "Get instant alerts when free games or huge discounts land.",
