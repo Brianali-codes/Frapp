@@ -5,7 +5,7 @@
 <h1 align="center">FRAPP</h1>
 <p align="center">
   <a href="https://github.com/brianali-codes/frapp"><img src="https://img.shields.io/github/downloads/brianali-codes/frapp/total.svg" alt="Github All Releases" /></a>
-  <a href="https://choosealicense.com/licenses/mit/"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License" /></a>
+  <a href="https://choosealicense.com/licenses/gpl-3.0/"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="GPL-3.0 License" /></a>
   <img src="https://img.shields.io/badge/Latest_version-v1.1.6-green" alt="Latest Version v1.1.6"/>
 </p>
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="#running-locally">Running Locally</a> •
   <a href="https://github.com/brianali-codes/frapp/issues/new?assignees=&labels=enhancement&projects=&template=feature_request.md" target="_blank">Request Feature</a> •
   <a href="https://github.com/brianali-codes/frapp/issues/new?assignees=&labels=bug&projects=&template=feature_request.md" target="_blank">Report Bug</a> •
-  <a href="https://choosealicense.com/licenses/mit/" target="_blank">License</a>
+  <a href="https://choosealicense.com/licenses/GPL-3.0/" target="_blank">License</a>
   
 </p>
 <p align="center">
@@ -23,18 +23,20 @@
   Never miss a limited-time offer or massive discount across major distribution platforms, powered by the GamerPower and CheapShark APIs.
 </p>
 
-<h1></h1>
+<p align="center">
+  <a href="https://rankcert.com/product/frapp" target="_blank" rel="nofollow noopener">
+    <img src="https://rankcert.com/badge/frapp?style=card&theme=light" alt="Frapp - Certified on RankCert" width="250" height="70" />
+  </a>
+  
+  <a href="https://rookieenough.github.io/Orion-Data/redirect.html?id=frapp&icon=https%3A%2F%2Fraw.githubusercontent.com%2FBrianali-codes%2FFrapp%2Frefs%2Fheads%2Fmain%2Fassets%2Fimages%2FFRAPP_ICON1.png" target="_blank" rel="nofollow noopener">
+    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" width="250" height="70" />
+  </a>
+  
+  <a href="https://ko-fi.com/brianalicodes" target="_blank">
+  <img width="250" height="70" alt="buymeacofee" src="https://github.com/user-attachments/assets/5eadacfb-c20e-48d9-b592-a306c96e5833" />
+  </a>
 
-## About
-
-> [!NOTE]  
-> **Contributions are welcome.** If you want to help improve the application, optimize the performance, or add new features, feel free to fork the repository and submit a pull request.
-
-FRAPP acts as a centralized messenger for deal-hunting and budget gaming. It monitors platforms like Steam, Epic Games Store, GOG, and itch.io, tracking both 100% free giveaways and active premium game discounts so you can expand your library without scouring multiple storefronts daily.
-
-<h1></h1>
-
-## ScreenShots
+</p>
 
 <div style="display: flex;" align="center">
 
@@ -47,6 +49,19 @@ FRAPP acts as a centralized messenger for deal-hunting and budget gaming. It mon
 
   
 </div>
+
+
+
+## About
+
+> [!NOTE]  
+> **Contributions are welcome.** If you want to help improve the application, optimize the performance, or add new features, feel free to fork the repository and submit a pull request.
+
+FRAPP acts as a centralized messenger for deal-hunting and budget gaming. It monitors platforms like Steam, Epic Games Store, GOG, and itch.io, tracking both 100% free giveaways and active premium game discounts so you can expand your library without scouring multiple storefronts daily.
+
+<h1></h1>
+
+
 
 
 ## Features (Some features are still being worked on):
@@ -123,6 +138,19 @@ Follow these steps to set up the development environment:
    This generates and android folder
    Navigate to the android/gradle-properties file and update the different architectures listed to your preference, defaults to a universal apk containing all 4 architectures.
 
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=brianali-codes%2Ffrapp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=brianali-codes/frapp&type=date&legend=top-left" />
+ </picture>
+</a>
+
+
+
 ## License
 
-This project contains the MIT LICENCE
+This project contains the GPL-3.0 LICENCE
