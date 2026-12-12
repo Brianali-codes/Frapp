@@ -3,6 +3,7 @@ import React from 'react';
 import { Platform, View, Dimensions, TouchableOpacity } from 'react-native';
 import { useCustomTheme } from '@/context/ThemeContext';
 import { ThemedText } from '@/components/ThemedText';
+import { ChatAssistantModal } from '@/components/ChatAssistantModal';
 import DollarCircle from 'iconsax-react-nativejs/dist/cjs/DollarCircle';
 import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
 import HeartCircle from 'iconsax-react-nativejs/dist/cjs/HeartCircle';
@@ -101,19 +102,34 @@ function FloatingTabBar() {
   );
 }
 
+
+
 export default function TabLayout() {
+
+  
+  console.log('DEBUG TabLayout:', {
+    ChatAssistantModal: typeof ChatAssistantModal,
+    ChatKeys: ChatAssistantModal && typeof ChatAssistantModal === 'object' ? Object.keys(ChatAssistantModal) : null,
+    DollarCircle: typeof DollarCircle,
+    Tabs: typeof Tabs,
+  });
+
   return (
-    <Tabs
-      tabBar={() => <FloatingTabBar />}
-      screenOptions={{
-        headerShown: false,
-      }}
-    >
-      <Tabs.Screen name="index" />
-      <Tabs.Screen name="deals" />
-      <Tabs.Screen name="report" />
-      <Tabs.Screen name="saved" options={{ href: null }} />
-      <Tabs.Screen name="settings" options={{ href: null }} />
-    </Tabs>
+    <View style={{ flex: 1 }}>
+      <Tabs
+        tabBar={() => <FloatingTabBar />}
+        screenOptions={{
+          headerShown: false,
+        }}
+      >
+        <Tabs.Screen name="index" />
+        <Tabs.Screen name="deals" />
+        <Tabs.Screen name="report" />
+        <Tabs.Screen name="saved" options={{ href: null }} />
+        <Tabs.Screen name="settings" options={{ href: null }} />
+      </Tabs>
+
+      <ChatAssistantModal />
+    </View>
   );
 }

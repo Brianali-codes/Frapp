@@ -2,6 +2,8 @@
 const GAMERPOWER_BASE = 'https://www.gamerpower.com/api';
 const CHEAPSHARK_BASE = 'https://www.cheapshark.com/api/1.0';
 
+
+
 export const API_ENDPOINTS = {
   Worth: `${GAMERPOWER_BASE}/worth`,
   Giveaways: `${GAMERPOWER_BASE}/giveaways`,
@@ -12,7 +14,6 @@ export const API_ENDPOINTS = {
   HighestSavings: `${CHEAPSHARK_BASE}/deals?sortBy=Savings`, // Deals sorted by best discount %
   GameSearch: `${CHEAPSHARK_BASE}/games`, // Requires '?title=name' appended dynamically when searching
 };
-
 
 
 
