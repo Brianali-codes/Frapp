@@ -247,7 +247,7 @@ export const sw = {
     consentLabel: "Ninakubali Masharti ya Huduma na Sera ya Faragha",
     btnStep1: "Endelea",
     btnStep2: "Anza Sasa",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "Ruhusa za Programu",
     permissionsSubtitle: "Frapp inahitaji ruhusa za Arifa na Kengele. Tafadhali ruhusu ili upate huduma bora (vifaa vya Android 14+ vinaweza kuhitaji ruhusa ya Exact Alarm).",
     pushTitle: "Arifa za Papo kwa Papo",

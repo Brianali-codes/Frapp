@@ -247,7 +247,7 @@ export const es = {
     consentLabel: "Acepto los Términos de Servicio y la Política de Privacidad",
     btnStep1: "Continuar",
     btnStep2: "Empezar",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "Permisos de la Aplicación",
     permissionsSubtitle: "Frapp necesita acceso a las notificaciones y alarmas de tu dispositivo. Por favor, concede los permisos necesarios. En dispositivos Android 14+ se puede requerir el permiso de Alarma Exacta.",
     pushTitle: "Notificaciones Push",

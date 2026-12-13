@@ -251,7 +251,7 @@ export const en = {
     consentLabel: "I accept the Terms of Service & Privacy Statement",
     btnStep1: "Continue",
     btnStep2: "Get Started",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "App Permissions.",
     permissionsSubtitle: "Frapp requires access to your device's Notifications and Alarm permissions, Please grant the necessary permissions to ensure a seamless experience, Android 14+ devices may require you to allow Exact Alarm permissions.",
     pushTitle: "Push Notifications",

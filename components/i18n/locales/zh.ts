@@ -247,7 +247,7 @@ export const zh = {
     consentLabel: "我已阅读并同意服务条款和隐私政策",
     btnStep1: "继续",
     btnStep2: "立即体验",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "应用权限申请",
     permissionsSubtitle: "Frapp 需要通知和闹钟权限以保证功能正常运行，请允许必要的权限（Android 14+ 设备可能需要允许精确闹钟权限）。",
     pushTitle: "推送通知",

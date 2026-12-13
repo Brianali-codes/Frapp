@@ -247,7 +247,7 @@ export const jp = {
     consentLabel: "利用規約とプライバシーポリシーに同意します",
     btnStep1: "次へ",
     btnStep2: "始める",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "アプリの権限",
     permissionsSubtitle: "Frappは通知とリマインダーのアクセス許可が必要です（Android 14以降では正確なアラーム権限が必要です）。",
     pushTitle: "プッシュ通知",

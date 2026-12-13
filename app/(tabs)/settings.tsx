@@ -49,7 +49,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   hi: 'हिन्दी',
 };
 
-const CURRENT_VERSION = 'v1.1.6';
+const CURRENT_VERSION = 'v1.1.7';
 
 export default function SettingsScreen() {
   const router = useRouter();

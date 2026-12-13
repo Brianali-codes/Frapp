@@ -247,7 +247,7 @@ export const de = {
     consentLabel: "Ich akzeptiere die Nutzungsbedingungen & Datenschutzerklärung",
     btnStep1: "Weiter",
     btnStep2: "Loslegen",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "App-Berechtigungen",
     permissionsSubtitle: "Frapp benötigt Zugriff auf Benachrichtigungen und Weckfunktionen. Bitte erteile die Berechtigungen für ein optimales Erlebnis. Auf Android 14+ Geräten ist eventuell die Berechtigung für exakte Alarme erforderlich.",
     pushTitle: "Push-Benachrichtigungen",

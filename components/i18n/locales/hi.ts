@@ -247,7 +247,7 @@ export const hi = {
     consentLabel: "मैं सेवा की शर्तों और प्राइवेसी नीति को स्वीकार करता/करती हूँ",
     btnStep1: "आगे बढ़ें",
     btnStep2: "शुरू करें",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "ऐप अनुमतियां",
     permissionsSubtitle: "Frapp को नोटिफिकेशन और अलार्म अनुमतियों की आवश्यकता है। कृपया बेहतर अनुभव के लिए अनुमतियां प्रदान करें (Android 14+ पर सटीक अलार्म अनुमति आवश्यक हो सकती है)।",
     pushTitle: "पुश नोटिफिकेशन्स",

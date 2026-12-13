@@ -247,7 +247,7 @@ export const pt = {
     consentLabel: "Aceito os Termos de Serviço e a Política de Privacidade",
     btnStep1: "Continuar",
     btnStep2: "Começar",
-    versionLabel: "v1.1.6",
+    versionLabel: "v1.1.7",
     permissionsTitle: "Permissões do App",
     permissionsSubtitle: "O Frapp precisa de permissões para notificações e alarmes. Conceda as permissões necessárias para uma melhor experiência (dispositivos Android 14+ podem exigir permissão de alarme exato).",
     pushTitle: "Notificações Push",

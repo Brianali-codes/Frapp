@@ -342,7 +342,7 @@ export default function OnboardingScreen() {
         </Pressable>
 
         <ThemedText className="text-zinc-400 dark:text-zinc-600 text-xs text-center font-mont tracking-widest mt-5">
-          {t('onboarding.versionLabel', { defaultValue: 'v1.1.6' })}
+          {t('onboarding.versionLabel', { defaultValue: 'v1.1.7' })}
         </ThemedText>
       </View>
     </View>
