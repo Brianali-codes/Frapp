@@ -36,6 +36,7 @@
     "iconsax-react-nativejs": "^0.0.8",
     "lottie-react-native": "7.2.2",
     "nativewind": "^4.1.23",
+    "query-string": "7.1.3",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "react-i18next": "^17.0.10",

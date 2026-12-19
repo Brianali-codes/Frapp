@@ -8,12 +8,15 @@ import {
   Pressable,
   Share,
   Text,
+  TextInput,
   Modal,
   ScrollView,
   Dimensions,
   PanResponder,
   Animated,
-  ActivityIndicator
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Switch
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -31,8 +34,14 @@ import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import TrendDown from 'iconsax-react-nativejs/dist/cjs/TrendDown';
+import Notification from 'iconsax-react-nativejs/dist/cjs/Notification';
+import Trash from 'iconsax-react-nativejs/dist/cjs/Trash';
+import Sms from 'iconsax-react-nativejs/dist/cjs/Sms';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+const ALERTS_STORAGE_KEY = '@frapp_price_alerts';
+const ALERT_EMAIL_STORAGE_KEY = '@frapp_alert_email';
 
 // Animated Favorite Button Component with Sparkle Burst
 const SPARKLE_COUNT = 6;
@@ -148,6 +157,93 @@ function FavoriteButton({
   );
 }
 
+// Zero-dependency Interactive Price Slider
+interface PriceSliderProps {
+  min: number;
+  max: number;
+  value: number;
+  onChange: (val: number) => void;
+  isDark: boolean;
+}
+
+function PriceSlider({ min, max, value, onChange, isDark }: PriceSliderProps) {
+  const trackWidthRef = useRef(0);
+  const safeMax = Math.max(max, min + 0.5);
+  const clampedValue = Math.min(safeMax, Math.max(min, value));
+  const ratio = (clampedValue - min) / (safeMax - min);
+
+  const updateFromLocationX = (locationX: number) => {
+    const width = trackWidthRef.current;
+    if (width <= 0) return;
+    const pct = Math.min(1, Math.max(0, locationX / width));
+    const raw = min + pct * (safeMax - min);
+    // Snap cleanly to $0.25 increments (or exact endpoints)
+    const snapped = pct <= 0.01 ? min : pct >= 0.99 ? safeMax : Math.round(raw * 4) / 4;
+    onChange(Number(snapped.toFixed(2)));
+  };
+
+  const sliderPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        updateFromLocationX(evt.nativeEvent.locationX);
+      },
+      onPanResponderMove: (evt) => {
+        updateFromLocationX(evt.nativeEvent.locationX);
+      },
+    })
+  ).current;
+
+  return (
+    <View className="w-full py-2">
+      <View
+        onLayout={(e) => {
+          trackWidthRef.current = e.nativeEvent.layout.width;
+        }}
+        {...sliderPanResponder.panHandlers}
+        className="w-full h-9 justify-center"
+      >
+        {/* Background Track */}
+        <View
+          style={{
+            backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)',
+          }}
+          className="w-full h-2 rounded-full overflow-hidden"
+        >
+          {/* Active Fill */}
+          <View
+            style={{ width: `${ratio * 100}%`, backgroundColor: '#9333ea' }}
+            className="h-full rounded-full"
+          />
+        </View>
+
+        {/* Draggable Thumb */}
+        <View
+          pointerEvents="none"
+          style={{
+            left: `${ratio * 100}%`,
+            marginLeft: -12,
+            backgroundColor: '#a855f7',
+            borderColor: isDark ? '#1e1e24' : '#ffffff',
+            borderWidth: 3,
+          }}
+          className="absolute w-6 h-6 rounded-full shadow-md"
+        />
+      </View>
+
+      <View className="flex-row items-center justify-between mt-0.5">
+        <ThemedText className="text-[10px] font-montBold opacity-55">
+          ${min.toFixed(2)}
+        </ThemedText>
+        <ThemedText className="text-[10px] font-montBold opacity-55">
+          ${safeMax.toFixed(2)}
+        </ThemedText>
+      </View>
+    </View>
+  );
+}
+
 interface CheapSharkStore {
   storeID: string;
   storeName: string;
@@ -178,12 +274,24 @@ interface CheapestPriceEver {
 }
 
 interface ExtendedDealData {
+  gameID?: string;
   metacriticScore?: string;
   steamRatingPercent?: string;
   steamRatingText?: string;
   steamRatingCount?: string;
   otherStores?: StoreDealComparison[];
   cheapestPriceEver?: CheapestPriceEver;
+}
+
+interface PriceAlertRecord {
+  id: string;
+  gameID?: string;
+  title: string;
+  targetPrice: number;
+  initialPrice: number;
+  email?: string;
+  thumbnail?: string;
+  createdAt: number;
 }
 
 interface DealItemProps {
@@ -253,6 +361,15 @@ export default function DealItem({
   const [extendedData, setExtendedData] = useState<ExtendedDealData | null>(null);
   const [loadingExtended, setLoadingExtended] = useState(false);
 
+  // Price Alert state
+  const [existingAlert, setExistingAlert] = useState<PriceAlertRecord | null>(null);
+  const [alertSheetVisible, setAlertSheetVisible] = useState(false);
+  const [targetPrice, setTargetPrice] = useState<number>(0);
+  const [useEmailAlert, setUseEmailAlert] = useState(false);
+  const [alertEmail, setAlertEmail] = useState('');
+  const [savingAlert, setSavingAlert] = useState(false);
+  const [alertStatusMsg, setAlertStatusMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
   const isSaved = externalIsSaved !== undefined ? externalIsSaved : internalIsSaved;
   const translateY = useRef(new Animated.Value(0)).current;
 
@@ -276,6 +393,9 @@ export default function DealItem({
   useEffect(() => {
     if (modalVisible) {
       translateY.setValue(0);
+    } else {
+      setAlertSheetVisible(false);
+      setAlertStatusMsg(null);
     }
   }, [modalVisible]);
 
@@ -361,6 +481,47 @@ export default function DealItem({
     }, [giveaway.id, externalIsSaved])
   );
 
+  // Load existing price alert and remembered email when modal opens
+  useEffect(() => {
+    if (!modalVisible) return;
+
+    let isMounted = true;
+    const loadAlertState = async () => {
+      try {
+        const [rawAlerts, savedEmail] = await Promise.all([
+          AsyncStorage.getItem(ALERTS_STORAGE_KEY),
+          AsyncStorage.getItem(ALERT_EMAIL_STORAGE_KEY)
+        ]);
+
+        if (!isMounted) return;
+
+        if (savedEmail) {
+          setAlertEmail(savedEmail);
+        }
+
+        if (rawAlerts) {
+          const parsed: PriceAlertRecord[] = JSON.parse(rawAlerts);
+          const dealKey = String(giveaway.id);
+          const match = parsed.find(
+            (a) => a.id === dealKey || (extendedData?.gameID && a.gameID === extendedData.gameID)
+          );
+          setExistingAlert(match || null);
+          if (match?.email) {
+            setAlertEmail(match.email);
+            setUseEmailAlert(true);
+          }
+        } else {
+          setExistingAlert(null);
+        }
+      } catch (error) {
+        console.warn('Failed to load price alert state:', error);
+      }
+    };
+
+    loadAlertState();
+    return () => { isMounted = false; };
+  }, [modalVisible, giveaway.id, extendedData?.gameID]);
+
   useEffect(() => {
     if (!modalVisible) return;
 
@@ -421,6 +582,7 @@ export default function DealItem({
 
         if (isMounted) {
           setExtendedData({
+            gameID,
             metacriticScore: metacritic,
             steamRatingPercent: steamPercent,
             steamRatingText: steamText,
@@ -498,6 +660,133 @@ export default function DealItem({
     ? new Date(extendedData.cheapestPriceEver.date * 1000).toLocaleDateString()
     : null;
 
+  const openAlertSheet = () => {
+    const initialTarget = existingAlert
+      ? existingAlert.targetPrice
+      : Number(Math.max(0.5, salePriceNum * 0.75).toFixed(2));
+    setTargetPrice(Math.min(salePriceNum, initialTarget));
+    setUseEmailAlert(Boolean(existingAlert?.email || alertEmail));
+    setAlertStatusMsg(null);
+    setAlertSheetVisible(true);
+  };
+
+  const handleSavePriceAlert = async () => {
+    setAlertStatusMsg(null);
+    const trimmedEmail = alertEmail.trim();
+    const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail);
+
+    if (useEmailAlert && !isValidEmail) {
+      setAlertStatusMsg({
+        type: 'error',
+        text: t('deals.invalid_email', 'Please enter a valid email address.')
+      });
+      return;
+    }
+
+    setSavingAlert(true);
+    try {
+      let emailSynced = false;
+
+      if (useEmailAlert && trimmedEmail) {
+        await AsyncStorage.setItem(ALERT_EMAIL_STORAGE_KEY, trimmedEmail);
+
+        if (extendedData?.gameID) {
+          const alertUrl = `https://www.cheapshark.com/api/1.0/alerts?action=set&email=${encodeURIComponent(
+            trimmedEmail
+          )}&gameID=${encodeURIComponent(extendedData.gameID)}&price=${targetPrice.toFixed(2)}`;
+
+          const res = await fetch(alertUrl, {
+            headers: {
+              'Accept': 'application/json',
+              'User-Agent': 'GameDealsApp/1.0'
+            }
+          });
+          const body = await res.text();
+          emailSynced = res.ok && body.trim() === 'true';
+        }
+      }
+
+      const rawAlerts = await AsyncStorage.getItem(ALERTS_STORAGE_KEY);
+      const parsed: PriceAlertRecord[] = rawAlerts ? JSON.parse(rawAlerts) : [];
+      const dealKey = String(giveaway.id);
+
+      const filtered = parsed.filter(
+        (a) => a.id !== dealKey && (!extendedData?.gameID || a.gameID !== extendedData.gameID)
+      );
+
+      const newAlert: PriceAlertRecord = {
+        id: dealKey,
+        gameID: extendedData?.gameID,
+        title: giveaway.title,
+        targetPrice,
+        initialPrice: salePriceNum,
+        email: useEmailAlert ? trimmedEmail : undefined,
+        thumbnail: giveaway.thumbnail || giveaway.image,
+        createdAt: Date.now(),
+      };
+
+      filtered.push(newAlert);
+      await AsyncStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(filtered));
+      setExistingAlert(newAlert);
+
+      setAlertStatusMsg({
+        type: 'success',
+        text: emailSynced
+          ? t('deals.alert_email_saved', 'Alert set! You will be notified in-app and via email.')
+          : t('deals.alert_local_saved', 'Price alert saved on this device!')
+      });
+
+      setTimeout(() => {
+        setAlertSheetVisible(false);
+        setAlertStatusMsg(null);
+      }, 900);
+    } catch (error) {
+      console.error('Failed to save price alert:', error);
+      setAlertStatusMsg({
+        type: 'error',
+        text: t('deals.alert_error', 'Could not save alert. Please try again.')
+      });
+    } finally {
+      setSavingAlert(false);
+    }
+  };
+
+  const handleRemovePriceAlert = async () => {
+    setSavingAlert(true);
+    try {
+      if (existingAlert?.email && existingAlert?.gameID) {
+        await fetch(
+          `https://www.cheapshark.com/api/1.0/alerts?action=delete&email=${encodeURIComponent(
+            existingAlert.email
+          )}&gameID=${encodeURIComponent(existingAlert.gameID)}`,
+          {
+            headers: {
+              'Accept': 'application/json',
+              'User-Agent': 'GameDealsApp/1.0'
+            }
+          }
+        ).catch(() => {});
+      }
+
+      const rawAlerts = await AsyncStorage.getItem(ALERTS_STORAGE_KEY);
+      if (rawAlerts) {
+        const parsed: PriceAlertRecord[] = JSON.parse(rawAlerts);
+        const dealKey = String(giveaway.id);
+        const filtered = parsed.filter(
+          (a) => a.id !== dealKey && (!extendedData?.gameID || a.gameID !== extendedData.gameID)
+        );
+        await AsyncStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(filtered));
+      }
+
+      setExistingAlert(null);
+      setAlertSheetVisible(false);
+    } catch (error) {
+      console.error('Failed to remove price alert:', error);
+    } finally {
+      setSavingAlert(false);
+    }
+  };
+
   const handleOpenClaimSite = async (customUrl?: string) => {
     const targetUrl = customUrl || giveaway.open_giveaway_url || giveaway.game_url;
     if (!targetUrl) return;
@@ -571,6 +860,17 @@ export default function DealItem({
   const activeSteamPercent = extendedData?.steamRatingPercent || giveaway.steamRatingPercent;
   const activeSteamText = extendedData?.steamRatingText;
   const activeMetacritic = extendedData?.metacriticScore;
+
+  const targetDropPercent =
+    salePriceNum > 0 ? Math.max(0, Math.round(((salePriceNum - targetPrice) / salePriceNum) * 100)) : 0;
+
+  const quickPresets = [
+    { label: '-25%', value: Number(Math.max(0.5, salePriceNum * 0.75).toFixed(2)) },
+    { label: '-50%', value: Number(Math.max(0.5, salePriceNum * 0.5).toFixed(2)) },
+    ...(lowestPriceEverVal !== null && lowestPriceEverVal < salePriceNum
+      ? [{ label: `Historic Low ($${lowestPriceEverVal.toFixed(2)})`, value: lowestPriceEverVal }]
+      : []),
+  ];
 
   return (
     <>
@@ -808,12 +1108,18 @@ export default function DealItem({
         </Pressable>
       )}
 
-      {/* DETAIL MODAL WITH ENLARGED CHEAPSHARK COMPARISONS */}
+      {/* DETAIL MODAL WITH CHEAPSHARK COMPARISONS & PRICE ALERT SHEET */}
       <Modal
         visible={modalVisible}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={() => {
+          if (alertSheetVisible) {
+            setAlertSheetVisible(false);
+          } else {
+            setModalVisible(false);
+          }
+        }}
       >
         <View className="flex-1 justify-end">
           <Pressable
@@ -823,7 +1129,7 @@ export default function DealItem({
 
           <Animated.View
             style={{
-              height: SCREEN_HEIGHT * 0.7,
+              height: SCREEN_HEIGHT * 0.72,
               backgroundColor: isDark ? '#1e1e24' : '#ffffff',
               borderTopLeftRadius: 32,
               borderTopRightRadius: 32,
@@ -834,7 +1140,7 @@ export default function DealItem({
           >
             <View
               {...panResponder.panHandlers}
-              className="w-full h-[35%] relative bg-zinc-950"
+              className="w-full h-[34%] relative bg-zinc-950"
             >
               {giveaway.image || giveaway.thumbnail ? (
                 <Image
@@ -866,6 +1172,15 @@ export default function DealItem({
                   {displayPlatform}
                 </Text>
               </View>
+
+              {existingAlert && (
+                <View className="absolute bottom-3 right-4 bg-purple-600/90 px-2.5 py-1 rounded-lg flex-row items-center gap-1.5">
+                  <Notification size="12" color="#ffffff" variant="Bold" />
+                  <Text className="text-[10px] font-montBlack text-white">
+                    ≤ ${existingAlert.targetPrice.toFixed(2)}
+                  </Text>
+                </View>
+              )}
             </View>
 
             <View className="flex-1">
@@ -918,8 +1233,6 @@ export default function DealItem({
                       </ThemedText>
                     </View>
                   )}
-
-
 
                   {giveaway.publisher && (
                     <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
@@ -1050,6 +1363,7 @@ export default function DealItem({
                 </View>
               </ScrollView>
 
+              {/* MODAL FOOTER WITH ALERT BUTTON */}
               <View
                 style={{
                   borderTopWidth: 1,
@@ -1057,9 +1371,9 @@ export default function DealItem({
                   paddingBottom: Platform.OS === 'ios' ? 30 : 15,
                   backgroundColor: isDark ? '#1e1e24' : '#ffffff'
                 }}
-                className="flex-row items-center gap-3 px-5 pt-3.5"
+                className="flex-row items-center gap-2.5 px-5 pt-3.5"
               >
-                <View className="flex-row items-center gap-3">
+                <View className="flex-row items-center gap-2">
                   <FavoriteButton
                     isSaved={isSaved}
                     onToggle={handleToggleSave}
@@ -1069,13 +1383,36 @@ export default function DealItem({
                     inactiveColor={isDark ? '#a78bfa' : '#7c3aed'}
                   />
 
+                  {!isFree && (
+                    <Pressable
+                      onPress={openAlertSheet}
+                      hitSlop={8}
+                      style={{
+                        backgroundColor: existingAlert ? 'rgba(147, 51, 234, 0.18)' : cardBgColor,
+                        borderColor: existingAlert ? '#9333ea' : iconBtnBorder,
+                      }}
+                      className="h-11 px-3 rounded-2xl border flex-row items-center justify-center gap-1.5 active:opacity-75"
+                    >
+                      <Notification
+                        size="18"
+                        color={existingAlert ? '#a855f7' : isDark ? '#a78bfa' : '#7c3aed'}
+                        variant={existingAlert ? 'Bold' : 'Outline'}
+                      />
+                      {existingAlert && (
+                        <ThemedText className="text-[10px] font-montBlack text-purple-500">
+                          ${existingAlert.targetPrice.toFixed(0)}
+                        </ThemedText>
+                      )}
+                    </Pressable>
+                  )}
+
                   <Pressable
                     onPress={handleShare}
                     hitSlop={10}
                     style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
-                    className="p-2.5 rounded-xl border active:opacity-60"
+                    className="w-11 h-11 rounded-2xl border items-center justify-center active:opacity-60"
                   >
-                    <ShareIcon size="16" color={isDark ? "#a78bfa" : "#7c3aed"} variant="Broken" />
+                    <ShareIcon size="16" color={isDark ? '#a78bfa' : '#7c3aed'} variant="Broken" />
                   </Pressable>
                 </View>
 
@@ -1092,6 +1429,199 @@ export default function DealItem({
               </View>
             </View>
           </Animated.View>
+
+          {/* INLINE PRICE ALERT OVERLAY (avoids nested Modal bug on iOS) */}
+          {alertSheetVisible && (
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              className="absolute inset-0 bg-black/70 justify-center px-5 z-50"
+            >
+              <Pressable
+                style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+                onPress={() => setAlertSheetVisible(false)}
+              />
+
+              <View
+                style={{
+                  backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+                  borderColor: adaptiveBorderColor,
+                }}
+                className="rounded-3xl p-5 border shadow-2xl"
+              >
+                <View className="flex-row items-center justify-between mb-1">
+                  <View className="flex-row items-center gap-2">
+                    <Notification size="18" color="#a855f7" variant="Bold" />
+                    <ThemedText className="font-montBlack text-base">
+                      {t('deals.set_price_alert', 'Price Drop Alert')}
+                    </ThemedText>
+                  </View>
+                  <View className="bg-emerald-500/15 px-2 py-0.5 rounded-lg">
+                    <ThemedText className="text-[10px] font-montBlack text-emerald-500">
+                      Now ${salePriceNum.toFixed(2)}
+                    </ThemedText>
+                  </View>
+                </View>
+
+                <ThemedText className="font-mont text-[11px] opacity-70 mb-4" numberOfLines={1}>
+                  {giveaway.title}
+                </ThemedText>
+
+                {/* Target Price Display */}
+                <View
+                  style={{ backgroundColor: cardBgColor, borderColor: iconBtnBorder }}
+                  className="rounded-2xl px-4 py-3 border mb-3"
+                >
+                  <View className="flex-row items-baseline justify-between mb-1">
+                    <ThemedText className="text-[11px] font-montBold opacity-70">
+                      {t('deals.remind_below', 'Notify when price drops to:')}
+                    </ThemedText>
+                    <View className="flex-row items-baseline gap-1.5">
+                      <ThemedText className="font-montBlack text-2xl text-purple-500">
+                        ${targetPrice.toFixed(2)}
+                      </ThemedText>
+                      {targetDropPercent > 0 && (
+                        <Text className="text-[10px] font-montBlack text-emerald-500">
+                          (-{targetDropPercent}%)
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+
+                  {/* Interactive Price Slider */}
+                  <PriceSlider
+                    min={0}
+                    max={salePriceNum}
+                    value={targetPrice}
+                    onChange={setTargetPrice}
+                    isDark={isDark}
+                  />
+                </View>
+
+                {/* Quick Preset Chips */}
+                <View className="flex-row flex-wrap gap-2 mb-4">
+                  {quickPresets.map((preset) => (
+                    <Pressable
+                      key={preset.label}
+                      onPress={() => setTargetPrice(preset.value)}
+                      style={{ backgroundColor: cardBgColor, borderColor: iconBtnBorder }}
+                      className="px-3 py-1.5 rounded-full border active:opacity-70"
+                    >
+                      <ThemedText className="text-[11px] font-montBold text-purple-500">
+                        {preset.label}
+                      </ThemedText>
+                    </Pressable>
+                  ))}
+                </View>
+
+                {/* CheapShark Email Notification Option */}
+                <View
+                  style={{ backgroundColor: cardBgColor, borderColor: iconBtnBorder }}
+                  className="rounded-2xl p-3.5 border mb-4"
+                >
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-row items-center gap-2 flex-1 pr-2">
+                      <Sms size="16" color="#a855f7" variant="Outline" />
+                      <View className="flex-1">
+                        <ThemedText className="font-montBold text-xs">
+                          {t('deals.email_alerts_title', 'Also notify by email')}
+                        </ThemedText>
+                        <ThemedText className="font-mont text-[10px] opacity-60">
+                          {t('deals.email_alerts_sub', 'Powered by CheapShark Alerts')}
+                        </ThemedText>
+                      </View>
+                    </View>
+                    <Switch
+                      value={useEmailAlert}
+                      onValueChange={setUseEmailAlert}
+                      trackColor={{ false: '#52525b', true: '#9333ea' }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+
+                  {useEmailAlert && (
+                    <View className="mt-3">
+                      <TextInput
+                        value={alertEmail}
+                        onChangeText={setAlertEmail}
+                        placeholder="you@example.com"
+                        placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={{
+                          backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+                          borderColor: iconBtnBorder,
+                          color: isDark ? '#ffffff' : '#18181b',
+                        }}
+                        className="rounded-xl px-3.5 py-2.5 border font-mont text-xs"
+                      />
+                      {!extendedData?.gameID && !loadingExtended && (
+                        <ThemedText className="text-[10px] font-mont text-amber-500 mt-1.5">
+                          {t('deals.game_id_unavailable', 'CheapShark ID not matched—alert will be saved locally.')}
+                        </ThemedText>
+                      )}
+                    </View>
+                  )}
+                </View>
+
+                {alertStatusMsg && (
+                  <View
+                    className={`rounded-xl px-3 py-2 mb-3 ${
+                      alertStatusMsg.type === 'error' ? 'bg-red-500/15' : 'bg-emerald-500/15'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[11px] font-montBold ${
+                        alertStatusMsg.type === 'error' ? 'text-red-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {alertStatusMsg.text}
+                    </Text>
+                  </View>
+                )}
+
+                {/* Action Buttons */}
+                <View className="flex-row items-center gap-2">
+                  {existingAlert && (
+                    <Pressable
+                      onPress={handleRemovePriceAlert}
+                      disabled={savingAlert}
+                      className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 active:opacity-70"
+                    >
+                      <Trash size="18" color="#ef4444" variant="Outline" />
+                    </Pressable>
+                  )}
+
+                  <Pressable
+                    onPress={() => setAlertSheetVisible(false)}
+                    disabled={savingAlert}
+                    style={{ backgroundColor: cardBgColor }}
+                    className="flex-1 py-3 rounded-xl items-center active:opacity-70"
+                  >
+                    <ThemedText className="font-montBold text-xs">
+                      {t('common.cancel', 'Cancel')}
+                    </ThemedText>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleSavePriceAlert}
+                    disabled={savingAlert}
+                    className="flex-1 py-3 rounded-xl bg-purple-600 items-center justify-center active:opacity-80"
+                  >
+                    {savingAlert ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <ThemedText className="font-montBlack text-xs text-white">
+                        {existingAlert
+                          ? t('deals.update_alert', 'Update Alert')
+                          : t('deals.set_alert', 'Set Alert')}
+                      </ThemedText>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            </KeyboardAvoidingView>
+          )}
         </View>
       </Modal>
     </>
