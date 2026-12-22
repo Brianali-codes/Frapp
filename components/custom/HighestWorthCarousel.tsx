@@ -1,28 +1,25 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { 
-  View, 
-  ImageBackground, 
-  Pressable, 
-  Platform, 
-  Animated, 
-  Text, 
-  Linking, 
-  Modal, 
-  ScrollView, 
-  Dimensions, 
-  PanResponder, 
-  Share
+import {
+  View,
+  ImageBackground,
+  Pressable,
+  Platform,
+  Animated,
+  Text,
+  Modal,
+  ScrollView,
+  Dimensions,
+  PanResponder,
+  Share,
 } from 'react-native';
 import { Image } from 'expo-image';
-import * as WebBrowser from 'expo-web-browser';
+import { openDealLink } from '@/lib/openDealLink';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import { ThemedText } from '@/components/ThemedText';
 import { API_ENDPOINTS } from '@/constants/api';
 import { Giveaway } from '@/types';
 import { useCustomTheme } from '@/context/ThemeContext';
-import ArrowCircleRight from 'iconsax-react-nativejs/dist/cjs/ArrowCircleRight';
-import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
 import ShareIcon from 'iconsax-react-nativejs/dist/cjs/Share';
 import CalendarTick from 'iconsax-react-nativejs/dist/cjs/CalendarTick';
 import Game from 'iconsax-react-nativejs/dist/cjs/Game';
@@ -35,9 +32,8 @@ import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 import ArrowRight from 'iconsax-react-nativejs/dist/cjs/ArrowRight';
 
-
-const CORE_BANNER_HEIGHT = 160; 
-const AUTOSCROLL_INTERVAL = 5000; 
+const CORE_BANNER_HEIGHT = 160;
+const AUTOSCROLL_INTERVAL = 5000;
 const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
 
 // Sparkle Burst Particle Constants
@@ -106,7 +102,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
 
     const meta: StoreMeta = {
       name: s.storeName,
-      icon: fullIcon
+      icon: fullIcon,
     };
 
     compiledMap[s.storeID] = meta;
@@ -133,7 +129,7 @@ function FavoriteButton({
   className,
   iconSize = '18',
   inactiveColor,
-  hitSlop
+  hitSlop,
 }: FavoriteButtonProps) {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const sparkleAnim = useRef(new Animated.Value(0)).current;
@@ -234,7 +230,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   const [localIsSaved, setLocalIsSaved] = useState(false);
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
   const [containerWidth, setContainerWidth] = useState(SCREEN_WIDTH - 48);
-  
+
   const slideAnim = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(0)).current;
 
@@ -249,18 +245,17 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     seconds: number;
     isExpired: boolean;
   } | null>(null);
-  
+
   const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { themeMode } = useCustomTheme();
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
   const isDark = themeMode === 'dark';
-  
-  const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
-   const adaptiveBorderColor = isDark
-    ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(0, 0, 0, 0.3)';
+
+  const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.3)';
   const placeholderBg = isDark ? '#27272a' : '#e4e4e7';
-  const iconColor = isDark ? '#a78bfa' : '#7c3aed';
+  const iconColor = isDark ? accent.iconDark : accent.iconLight;
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
 
@@ -288,10 +283,10 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
         if (!isStoreFetchPending) {
           isStoreFetchPending = true;
           const res = await fetch('https://www.cheapshark.com/api/1.0/stores', {
-            headers: { 
-              'Accept': 'application/json',
-              'User-Agent': 'GameDealsApp/1.0'
-            }
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'GameDealsApp/1.0',
+            },
           });
           if (res.ok) {
             const rawStores: CheapSharkStore[] = await res.json();
@@ -310,7 +305,9 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     };
 
     loadStoreMetadata();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Reset slide animation position when active index changes
@@ -321,7 +318,10 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   // Helper to retrieve resolved Store Name & Icon
   const getStoreMeta = (item: Giveaway | null): StoreMeta | null => {
     if (!item) return null;
-    const rawTarget = (item.platforms || item.platform || (item as any).storeID || '').toString().trim().toLowerCase();
+    const rawTarget = (item.platforms || item.platform || (item as any).storeID || '')
+      .toString()
+      .trim()
+      .toLowerCase();
     if (!rawTarget) return null;
 
     for (const key of Object.keys(GAMERPOWER_PLATFORMS_MAP)) {
@@ -498,25 +498,8 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
   const handleOpenClaimSite = async (item: Giveaway) => {
     onClaimPress?.(item);
-
     const targetUrl = item.open_giveaway_url || item.open_giveaway || item.game_url;
-    if (!targetUrl) return;
-    
-    try {
-      await WebBrowser.openBrowserAsync(targetUrl, {
-        toolbarColor: isDark ? '#2c2c35' : '#f1f2f6',
-        controlsColor: '#9333ea', 
-        secondaryToolbarColor: isDark ? '#1c1c1e' : '#ffffff',
-        enableBarCollapsing: true,
-        showTitle: true,
-      });
-    } catch (error) {
-      console.error('Failed to launch in-app web view layer inside carousel:', error);
-      const canOpen = await Linking.canOpenURL(targetUrl);
-      if (canOpen) {
-        await Linking.openURL(targetUrl);
-      }
-    }
+    await openDealLink(targetUrl, isDark);
   };
 
   const handleShare = async (item: Giveaway) => {
@@ -527,13 +510,13 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
       const plainSavedVal = worthVal.replace(/[^0-9.]/g, '');
       const meta = getStoreMeta(item);
       const platformName = meta?.name || item.platform || item.platforms || 'PC';
-      
+
       const shareMessage = t('deals.share_message', {
         title: item.title,
         price: t('deals.free_uppercase'),
         saved: plainSavedVal || '0',
         platform: platformName,
-        url: targetUrl
+        url: targetUrl,
       });
 
       await Share.share({
@@ -589,21 +572,26 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   const currentItem = items[activeIndex];
 
   const selectedStoreMeta = getStoreMeta(selectedItem);
-  const selectedDisplayPlatform = selectedStoreMeta?.name || selectedItem?.platform || selectedItem?.platforms || t('deals.store', 'Digital Store');
+  const selectedDisplayPlatform =
+    selectedStoreMeta?.name ||
+    selectedItem?.platform ||
+    selectedItem?.platforms ||
+    t('deals.store', 'Digital Store');
   const selectedStoreIcon = selectedStoreMeta?.icon || null;
 
   const shadowStyle = Platform.select({
-    ios: { 
-      shadowColor: '#000000', 
-      shadowOffset: { width: 0, height: isDark ? 4 : 5 }, 
-      shadowOpacity: isDark ? 0.22 : 0.06, 
-      shadowRadius: isDark ? 8 : 10 
+    ios: {
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: isDark ? 4 : 5 },
+      shadowOpacity: isDark ? 0.22 : 0.06,
+      shadowRadius: isDark ? 8 : 10,
     },
-    android: { elevation: isDark ? 2 : 4 }
+    android: { elevation: isDark ? 2 : 4 },
   });
 
   const selectedItemWorth = selectedItem?.worth || 'N/A';
-  const selectedItemHasWorth = selectedItemWorth !== 'N/A' && selectedItemWorth !== '0' && selectedItemWorth !== '$0.00';
+  const selectedItemHasWorth =
+    selectedItemWorth !== 'N/A' && selectedItemWorth !== '0' && selectedItemWorth !== '$0.00';
 
   const renderCardContent = (item: Giveaway, rankIndex: number) => {
     const meta = getStoreMeta(item);
@@ -632,9 +620,12 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
               {storeIcon ? (
                 <Image source={{ uri: storeIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
               ) : (
-                <Shop size="14" color="#c084fc" variant="Bold" />
+                <Shop size="14" color={accent.iconDark} variant="Bold" />
               )}
-              <Text className="text-[9px] font-montBlack text-purple-300 uppercase tracking-wider">
+              <Text
+                style={{ color: accent.iconDark }}
+                className="text-[9px] font-montBlack uppercase tracking-wider"
+              >
                 {platform}
               </Text>
             </View>
@@ -651,12 +642,15 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
             </ThemedText>
           </View>
 
-          <View style={{ borderTopWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' }} className="flex-row items-center justify-between pt-2.5 mt-0.5">
+          <View
+            style={{ borderTopWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' }}
+            className="flex-row items-center justify-between pt-2.5 mt-0.5"
+          >
             <View className="flex-row items-center gap-1">
-              <ThemedText style={{ color: '#9333ea' }} className="text-[10px] font-montBlack uppercase tracking-widest">
+              <ThemedText style={{ color: accent.primary }} className="text-[10px] font-montBlack uppercase tracking-widest">
                 {t('deals.breakdown_title')}
               </ThemedText>
-              <ArrowRight size="11" color="#9333ea" variant="Bold" />
+              <ArrowRight size="11" color={accent.primary} variant="Bold" />
             </View>
             <ThemedText className="text-[10px] line-through decoration-red-500 font-montBlack text-emerald-500">
               {worth}
@@ -673,21 +667,21 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
         onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
         onPress={() => handleCardPress(currentItem)}
         style={[
-          { 
-            borderWidth: 1, 
+          {
+            borderWidth: 1,
             borderColor: adaptiveBorderColor,
-            backgroundColor: cardBgColor 
+            backgroundColor: cardBgColor,
           },
-          shadowStyle
+          shadowStyle,
         ]}
         className="rounded-2xl overflow-hidden w-full mb-2 active:opacity-95"
       >
         <View style={{ width: '100%', overflow: 'hidden' }}>
-          <Animated.View 
-            style={{ 
-              flexDirection: 'row', 
+          <Animated.View
+            style={{
+              flexDirection: 'row',
               width: containerWidth * 2,
-              transform: [{ translateX: slideAnim }]
+              transform: [{ translateX: slideAnim }],
             }}
           >
             {/* Current Active Card */}
@@ -709,7 +703,11 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
               style={{
                 width: isSelected ? 14 : 6,
                 height: 6,
-                backgroundColor: isSelected ? '#9333ea' : (isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.15)'),
+                backgroundColor: isSelected
+                  ? accent.primary
+                  : isDark
+                    ? 'rgba(255, 255, 255, 0.2)'
+                    : 'rgba(0, 0, 0, 0.15)',
                 borderRadius: 999,
               }}
             />
@@ -729,7 +727,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
       >
         {selectedItem && (
           <View className="flex-1 justify-end">
-            <Pressable 
+            <Pressable
               style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
               onPress={() => {
                 setModalVisible(false);
@@ -737,21 +735,18 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
               }}
             />
 
-            <Animated.View 
-              style={{ 
-                height: SCREEN_HEIGHT * 0.7, 
-                backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+            <Animated.View
+              style={{
+                height: SCREEN_HEIGHT * 0.7,
+                backgroundColor: modalBgColor,
                 borderTopLeftRadius: 32,
                 borderTopRightRadius: 32,
                 overflow: 'hidden',
-                transform: [{ translateY }]
+                transform: [{ translateY }],
               }}
               className="w-full flex-col shadow-2xl"
             >
-              <View 
-                {...panResponder.panHandlers} 
-                className="w-full h-[35%] relative bg-zinc-950"
-              >
+              <View {...panResponder.panHandlers} className="w-full h-[35%] relative bg-zinc-950">
                 {selectedItem.image ? (
                   <Image
                     source={{ uri: selectedItem.image }}
@@ -760,33 +755,39 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                   />
                 ) : (
                   <View className="w-full h-full items-center justify-center bg-zinc-900">
-                    <Game size="40" color="#9333ea" variant="Broken" />
+                    <Game size="40" color={accent.primary} variant="Broken" />
                   </View>
                 )}
                 <View className="absolute inset-0 bg-black/35" />
 
                 <View className="absolute top-3 inset-x-0 items-center">
-                  <View 
-                    style={{ backgroundColor: 'rgba(255, 255, 255, 0.5)' }} 
-                    className="w-12 h-1 rounded-full" 
+                  <View
+                    style={{ backgroundColor: 'rgba(255, 255, 255, 0.5)' }}
+                    className="w-12 h-1 rounded-full"
                   />
                 </View>
 
                 {/* MODAL HEADER STORE ICON BADGE */}
-                <View className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg border border-purple-500/30 flex-row items-center gap-2">
+                <View
+                  style={{ borderColor: accent.tintBg, borderWidth: 1 }}
+                  className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg flex-row items-center gap-2"
+                >
                   {selectedStoreIcon ? (
                     <Image source={{ uri: selectedStoreIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
                   ) : (
-                    <Shop size="14" color="#c084fc" variant="Bold" />
+                    <Shop size="14" color={accent.iconDark} variant="Bold" />
                   )}
-                  <Text className="text-[10px] font-montBlack text-purple-400 tracking-wider uppercase">
+                  <Text
+                    style={{ color: accent.iconDark }}
+                    className="text-[10px] font-montBlack tracking-wider uppercase"
+                  >
                     {selectedDisplayPlatform}
                   </Text>
                 </View>
               </View>
 
               <View className="flex-1">
-                <ScrollView 
+                <ScrollView
                   className="flex-1 px-5 pt-4"
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={{ paddingBottom: 20 }}
@@ -795,7 +796,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                     <ThemedText className="font-mont text-xs tracking-wider uppercase opacity-60">
                       {selectedItem.type || 'Free Game Loot'}
                     </ThemedText>
-                    
+
                     <View className="flex-row items-center gap-2">
                       {selectedItemHasWorth && (
                         <Text className="text-[11px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
@@ -823,7 +824,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                         </ThemedText>
                       </View>
                     )}
-                    
+
                     {timeLeft ? (
                       <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
                         <TimerStart size="12" color={timeLeft.isExpired ? '#f43f5e' : '#e11d48'} variant="Outline" />
@@ -858,7 +859,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
                   {selectedItem.instructions ? (
                     <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                      <ThemedText className="font-montBold text-[11px] mb-1 text-purple-500">
+                      <ThemedText style={{ color: accent.soft }} className="font-montBold text-[11px] mb-1">
                         {t('giveaways.tracking.instructions_title')}
                       </ThemedText>
                       <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -867,7 +868,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                     </View>
                   ) : selectedItemHasWorth && (
                     <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                      <ThemedText className="font-montBold text-[11px] mb-1 text-purple-500">
+                      <ThemedText style={{ color: accent.soft }} className="font-montBold text-[11px] mb-1">
                         {t('deals.breakdown_title')}
                       </ThemedText>
                       <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -878,12 +879,12 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                 </ScrollView>
 
                 {/* Bottom Sticky Action Bar */}
-                <View 
-                  style={{ 
-                    borderTopWidth: 1, 
+                <View
+                  style={{
+                    borderTopWidth: 1,
                     borderColor: adaptiveBorderColor,
                     paddingBottom: Platform.OS === 'ios' ? 30 : 15,
-                    backgroundColor: isDark ? '#1e1e24' : '#ffffff'
+                    backgroundColor: modalBgColor,
                   }}
                   className="flex-row items-center gap-3 px-5 pt-3.5"
                 >
@@ -894,16 +895,16 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                       containerStyle={{ backgroundColor: cardBgColor }}
                       className="w-11 h-11 rounded-2xl flex-row items-center justify-center active:opacity-75"
                       iconSize="18"
-                      inactiveColor={isDark ? '#a78bfa' : '#7c3aed'}
+                      inactiveColor={iconColor}
                     />
 
                     <Pressable
                       onPress={() => handleShare(selectedItem)}
-                      hitSlop={10} 
-                      style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }} 
+                      hitSlop={10}
+                      style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
                       className="p-2.5 rounded-xl border active:opacity-60"
                     >
-                      <ShareIcon size="16" color={isDark ? "#a78bfa" : "#7c3aed"} variant="Broken" />
+                      <ShareIcon size="16" color={iconColor} variant="Broken" />
                     </Pressable>
                   </View>
 
@@ -912,8 +913,8 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                       onPressIn={handleClaimPressIn}
                       onPressOut={handleClaimPressOut}
                       onPress={() => handleOpenClaimSite(selectedItem)}
-                      style={{ backgroundColor: '#9333ea' }}
-                      className="w-full h-11 rounded-full flex-row items-center justify-center gap-2 shadow-lg shadow-purple-500/20"
+                      style={{ backgroundColor: accent.primary }}
+                      className="w-full h-11 rounded-full flex-row items-center justify-center gap-2 shadow-lg"
                     >
                       <Gift size="16" color="#ffffff" variant="Broken" />
                       <ThemedText className="text-white font-montBlack text-xs uppercase tracking-wider">

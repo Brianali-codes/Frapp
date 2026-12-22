@@ -2,7 +2,6 @@ import { useFocusEffect } from 'expo-router';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Image,
-  Linking,
   View,
   Platform,
   Pressable,
@@ -18,7 +17,11 @@ import {
   KeyboardAvoidingView,
   Switch
 } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
+import * as Haptics from 'expo-haptics';
+import QuickContextMenu from '@/components/custom/QuickContextMenu';
+import { openDealLink } from '@/lib/openDealLink';
+import { useViewedItem } from '@/lib/viewedItems';
+import { useCurrency } from '@/hooks/useCurrency';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import { ThemedText } from '@/components/ThemedText';
@@ -354,7 +357,19 @@ export default function DealItem({
 }: DealItemProps) {
   const { themeMode } = useCustomTheme();
   const { t } = useTranslation();
+  const { formatSecondary } = useCurrency();
+
   const [modalVisible, setModalVisible] = useState(false);
+  const [contextMenuVisible, setContextMenuVisible] = useState(false);
+
+  const handleLongPressCard = () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch {
+      // No-op on unsupported devices
+    }
+    setContextMenuVisible(true);
+  };
   const [internalIsSaved, setInternalIsSaved] = useState(false);
 
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
@@ -374,6 +389,12 @@ export default function DealItem({
   const translateY = useRef(new Animated.Value(0)).current;
 
   const resolvedCtaText = ctaText || t('deals.claim', 'Claim');
+  const { isViewed, markViewed } = useViewedItem(giveaway.id);
+
+  const handleOpenModal = () => {
+    markViewed();
+    setModalVisible(true);
+  };
 
   const isDark = themeMode === 'dark';
   const isCompact = variant === 'compact';
@@ -660,6 +681,11 @@ export default function DealItem({
     ? new Date(extendedData.cheapestPriceEver.date * 1000).toLocaleDateString()
     : null;
 
+  // Approximate local currency conversions (null when USD or FREE)
+  const localSalePrice = !isFree ? formatSecondary(salePriceNum) : null;
+  const localLowestPrice = lowestPriceEverVal !== null ? formatSecondary(lowestPriceEverVal) : null;
+  const localTargetPrice = formatSecondary(targetPrice);
+
   const openAlertSheet = () => {
     const initialTarget = existingAlert
       ? existingAlert.targetPrice
@@ -765,7 +791,7 @@ export default function DealItem({
               'User-Agent': 'GameDealsApp/1.0'
             }
           }
-        ).catch(() => {});
+        ).catch(() => { });
       }
 
       const rawAlerts = await AsyncStorage.getItem(ALERTS_STORAGE_KEY);
@@ -788,20 +814,9 @@ export default function DealItem({
   };
 
   const handleOpenClaimSite = async (customUrl?: string) => {
+    markViewed();
     const targetUrl = customUrl || giveaway.open_giveaway_url || giveaway.game_url;
-    if (!targetUrl) return;
-    try {
-      await WebBrowser.openBrowserAsync(targetUrl, {
-        toolbarColor: isDark ? '#2c2c35' : '#f1f2f6',
-        controlsColor: '#9333ea',
-        secondaryToolbarColor: isDark ? '#1c1c1e' : '#ffffff',
-        enableBarCollapsing: true,
-        showTitle: true,
-      });
-    } catch (error) {
-      console.error('Failed to launch in-app web view layer:', error);
-      if (targetUrl) Linking.openURL(targetUrl);
-    }
+    await openDealLink(targetUrl, isDark);
   };
 
   const handleShare = async () => {
@@ -876,11 +891,20 @@ export default function DealItem({
     <>
       {/* MINIMAL VARIANT */}
       {isMinimal && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-4 p-2.5 flex-row gap-3 border"
-            style={{ backgroundColor: minimalBgColor, borderColor: adaptiveBorderColor }}
+            style={{
+              backgroundColor: minimalBgColor,
+              borderColor: adaptiveBorderColor,
+              opacity: isViewed ? 0.62 : 1,
+            }}
           >
             <View className="relative w-24 h-24 rounded-xl overflow-hidden bg-zinc-800">
               <Image source={{ uri: giveaway.thumbnail || giveaway.image }} className="w-full h-full" resizeMode="cover" />
@@ -908,15 +932,22 @@ export default function DealItem({
               </View>
 
               <View className="flex-row items-center justify-between mt-1">
-                <View className="flex-row items-center gap-1.5">
-                  {hasValidPrice && (
-                    <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                      ${normalPriceNum.toFixed(2)}
+                <View>
+                  <View className="flex-row items-center gap-1.5">
+                    {hasValidPrice && (
+                      <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                        ${normalPriceNum.toFixed(2)}
+                      </Text>
+                    )}
+                    <ThemedText className="font-montBlack text-[12px] text-emerald-500">
+                      {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
+                    </ThemedText>
+                  </View>
+                  {localSalePrice && (
+                    <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                      {localSalePrice}
                     </Text>
                   )}
-                  <ThemedText className="font-montBlack text-[12px] text-emerald-500">
-                    {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
-                  </ThemedText>
                 </View>
 
                 <View className="flex-row items-center gap-2">
@@ -935,12 +966,22 @@ export default function DealItem({
 
       {/* COMPACT VARIANT */}
       {isCompact && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-4 p-3 flex-row gap-3"
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                opacity: isViewed ? 0.62 : 1,
+              },
               Platform.select({
                 ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 2 : 4 }, shadowOpacity: isDark ? 0.25 : 0.06, shadowRadius: isDark ? 8 : 10 },
                 android: { elevation: isDark ? 2 : 3 }
@@ -979,15 +1020,22 @@ export default function DealItem({
               </View>
 
               <View className="flex-row items-center justify-between mt-1">
-                <View className="flex-row items-center gap-1.5">
-                  {hasValidPrice && (
-                    <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                      ${normalPriceNum.toFixed(2)}
+                <View>
+                  <View className="flex-row items-center gap-1.5">
+                    {hasValidPrice && (
+                      <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                        ${normalPriceNum.toFixed(2)}
+                      </Text>
+                    )}
+                    <ThemedText className="font-montBlack text-[12px] text-emerald-500">
+                      {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
+                    </ThemedText>
+                  </View>
+                  {localSalePrice && (
+                    <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                      {localSalePrice}
                     </Text>
                   )}
-                  <ThemedText className="font-montBlack text-[12px] text-emerald-500">
-                    {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
-                  </ThemedText>
                 </View>
 
                 <View className="flex-row items-center gap-2">
@@ -1015,12 +1063,23 @@ export default function DealItem({
 
       {/* NORMAL VARIANT */}
       {!isMinimal && !isCompact && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-5"
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor, overflow: 'hidden' },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                overflow: 'hidden',
+                opacity: isViewed ? 0.62 : 1,
+              },
               Platform.select({
                 ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 4 : 5 }, shadowOpacity: isDark ? 0.22 : 0.06, shadowRadius: isDark ? 8 : 10 },
                 android: { elevation: isDark ? 2 : 4 }
@@ -1071,15 +1130,22 @@ export default function DealItem({
                 </View>
 
                 <View className="flex-row items-center gap-3">
-                  <View className="flex-row items-center gap-1.5">
-                    {hasValidPrice && (
-                      <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                        ${normalPriceNum.toFixed(2)}
+                  <View className="items-end">
+                    <View className="flex-row items-center gap-1.5">
+                      {hasValidPrice && (
+                        <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                          ${normalPriceNum.toFixed(2)}
+                        </Text>
+                      )}
+                      <ThemedText className="text-[12px] font-montBlack text-emerald-500">
+                        {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
+                      </ThemedText>
+                    </View>
+                    {localSalePrice && (
+                      <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                        {localSalePrice}
                       </Text>
                     )}
-                    <ThemedText className="text-[12px] font-montBlack text-emerald-500">
-                      {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
-                    </ThemedText>
                   </View>
 
                   <View className="flex-row items-center gap-2">
@@ -1194,17 +1260,24 @@ export default function DealItem({
                     {giveaway.genre || t('deals.hot_deal', 'Hot Game Deal')}
                   </ThemedText>
 
-                  <View className="flex-row items-center gap-2">
-                    {hasValidPrice && (
-                      <Text className="text-[11px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                        ${normalPriceNum.toFixed(2)}
+                  <View className="items-end">
+                    <View className="flex-row items-center gap-2">
+                      {hasValidPrice && (
+                        <Text className="text-[11px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                          ${normalPriceNum.toFixed(2)}
+                        </Text>
+                      )}
+                      <View className="bg-emerald-500/10 dark:bg-emerald-500/20 px-2 py-0.5 rounded-lg">
+                        <ThemedText className="text-emerald-500 font-montBlack text-xs">
+                          {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
+                        </ThemedText>
+                      </View>
+                    </View>
+                    {localSalePrice && (
+                      <Text className="text-[10px] font-mont text-zinc-400 dark:text-zinc-500 mt-0.5">
+                        {localSalePrice}
                       </Text>
                     )}
-                    <View className="bg-emerald-500/10 dark:bg-emerald-500/20 px-2 py-0.5 rounded-lg">
-                      <ThemedText className="text-emerald-500 font-montBlack text-xs">
-                        {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
-                      </ThemedText>
-                    </View>
                   </View>
                 </View>
 
@@ -1293,9 +1366,16 @@ export default function DealItem({
                           })}
                       </ThemedText>
                     </View>
-                    <ThemedText className="font-montBlack text-sm text-emerald-500">
-                      ${lowestPriceEverVal.toFixed(2)}
-                    </ThemedText>
+                    <View className="items-end">
+                      <ThemedText className="font-montBlack text-sm text-emerald-500">
+                        ${lowestPriceEverVal.toFixed(2)}
+                      </ThemedText>
+                      {localLowestPrice && (
+                        <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                          {localLowestPrice}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 )}
 
@@ -1316,6 +1396,7 @@ export default function DealItem({
                         const compIcon = compStoreInfo?.icon || null;
                         const compPriceNum = parseFloat(comp.price || '0');
                         const isCheapestStore = compPriceNum <= salePriceNum;
+                        const compLocalPrice = formatSecondary(compPriceNum);
 
                         return (
                           <View key={comp.dealID} className="flex-row items-center justify-between py-2.5 px-3 rounded-xl bg-black/10">
@@ -1338,9 +1419,16 @@ export default function DealItem({
                             </View>
 
                             <View className="flex-row items-center gap-3">
-                              <Text className="text-sm font-montBlack text-emerald-500">
-                                ${compPriceNum.toFixed(2)}
-                              </Text>
+                              <View className="items-end">
+                                <Text className="text-sm font-montBlack text-emerald-500">
+                                  ${compPriceNum.toFixed(2)}
+                                </Text>
+                                {compLocalPrice && (
+                                  <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                                    {compLocalPrice}
+                                  </Text>
+                                )}
+                              </View>
                               <Pressable
                                 onPress={() => handleOpenClaimSite(`https://www.cheapshark.com/redirect?dealID=${comp.dealID}`)}
                                 hitSlop={6}
@@ -1475,13 +1563,20 @@ export default function DealItem({
                     <ThemedText className="text-[11px] font-montBold opacity-70">
                       {t('deals.remind_below', 'Notify when price drops to:')}
                     </ThemedText>
-                    <View className="flex-row items-baseline gap-1.5">
-                      <ThemedText className="font-montBlack text-2xl text-purple-500">
-                        ${targetPrice.toFixed(2)}
-                      </ThemedText>
-                      {targetDropPercent > 0 && (
-                        <Text className="text-[10px] font-montBlack text-emerald-500">
-                          (-{targetDropPercent}%)
+                    <View className="items-end">
+                      <View className="flex-row items-baseline gap-1.5">
+                        <ThemedText className="font-montBlack text-2xl text-purple-500">
+                          ${targetPrice.toFixed(2)}
+                        </ThemedText>
+                        {targetDropPercent > 0 && (
+                          <Text className="text-[10px] font-montBlack text-emerald-500">
+                            (-{targetDropPercent}%)
+                          </Text>
+                        )}
+                      </View>
+                      {localTargetPrice && (
+                        <Text className="text-[10px] font-mont text-zinc-400 dark:text-zinc-500">
+                          {localTargetPrice}
                         </Text>
                       )}
                     </View>
@@ -1566,14 +1661,12 @@ export default function DealItem({
 
                 {alertStatusMsg && (
                   <View
-                    className={`rounded-xl px-3 py-2 mb-3 ${
-                      alertStatusMsg.type === 'error' ? 'bg-red-500/15' : 'bg-emerald-500/15'
-                    }`}
+                    className={`rounded-xl px-3 py-2 mb-3 ${alertStatusMsg.type === 'error' ? 'bg-red-500/15' : 'bg-emerald-500/15'
+                      }`}
                   >
                     <Text
-                      className={`text-[11px] font-montBold ${
-                        alertStatusMsg.type === 'error' ? 'text-red-400' : 'text-emerald-400'
-                      }`}
+                      className={`text-[11px] font-montBold ${alertStatusMsg.type === 'error' ? 'text-red-400' : 'text-emerald-400'
+                        }`}
                     >
                       {alertStatusMsg.text}
                     </Text>
@@ -1624,6 +1717,27 @@ export default function DealItem({
           )}
         </View>
       </Modal>
+
+       <QuickContextMenu
+        visible={contextMenuVisible}
+        onClose={() => setContextMenuVisible(false)}
+        title={giveaway.title}
+        subtitle={`${displayPlatform} • ${isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}`}
+        imageUri={giveaway.thumbnail || giveaway.image}
+        url={giveaway.open_giveaway_url || giveaway.game_url}
+        isSaved={isSaved}
+        shareMessage={t('deals.share_message', {
+          defaultValue: `🔥 Game Deal Alert: {{title}} is on sale for {{price}} (Saved \${{saved}}) at {{platform}}!\nGet it here: {{url}}`,
+          title: giveaway.title,
+          price: isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum}`,
+          saved: totalCashSaved,
+          platform: displayPlatform,
+          url: giveaway.open_giveaway_url || giveaway.game_url || '',
+        })}
+        onToggleSave={handleToggleSave}
+        onOpenLink={() => handleOpenClaimSite()}
+      />   
+
     </>
   );
 }

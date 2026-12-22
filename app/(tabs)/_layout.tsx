@@ -17,16 +17,18 @@ const TABS = [
 ];
 
 function FloatingTabBar() {
-  const { themeMode } = useCustomTheme();
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
   const pathname = usePathname();
 
   const isDark = themeMode === 'dark';
-  
-  // --- NATIVE LIQUID GLASS CONFIGURATION ---
-  // Reduced alpha from 0.75 to 0.55 for higher translucency
-  const glassBgColor = isDark ? 'rgba(44, 44, 53, 0.95)' : 'rgba(241, 242, 246, 0.95)';
+
+  const glassBgColor = isDark
+    ? amoledEnabled
+      ? 'rgba(17, 17, 20, 0.96)'
+      : 'rgba(44, 44, 53, 0.95)'
+    : 'rgba(241, 242, 246, 0.95)';
   const glassBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-  const activeCapsuleColor = '#9333ea';
+  const activeCapsuleColor = accent.primary;
   const inactiveTintColor = isDark ? '#a1a1aa' : '#71717a';
 
   const screenWidth = Dimensions.get('window').width;
@@ -48,11 +50,11 @@ function FloatingTabBar() {
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-around',
-          overflow: 'hidden', 
+          overflow: 'hidden',
         },
         Platform.select({
           ios: {
-            backdropFilter: 'blur(20px)', 
+            backdropFilter: 'blur(20px)',
             shadowColor: '#000000',
             shadowOffset: { width: 0, height: 10 },
             shadowOpacity: isDark ? 0.40 : 0.15,
@@ -72,7 +74,11 @@ function FloatingTabBar() {
           <TouchableOpacity
             key={tab.name}
             activeOpacity={0.8}
-            onPress={() => router.push(tab.href as any)}
+            onPress={() => {
+              if (!focused) {
+                router.replace(tab.href as any);
+              }
+            }}
             style={{
               paddingHorizontal: focused ? 14 : 0,
               paddingVertical: 8,
@@ -102,18 +108,7 @@ function FloatingTabBar() {
   );
 }
 
-
-
 export default function TabLayout() {
-
-  
-  console.log('DEBUG TabLayout:', {
-    ChatAssistantModal: typeof ChatAssistantModal,
-    ChatKeys: ChatAssistantModal && typeof ChatAssistantModal === 'object' ? Object.keys(ChatAssistantModal) : null,
-    DollarCircle: typeof DollarCircle,
-    Tabs: typeof Tabs,
-  });
-
   return (
     <View style={{ flex: 1 }}>
       <Tabs

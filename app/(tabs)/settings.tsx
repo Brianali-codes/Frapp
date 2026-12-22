@@ -3,7 +3,20 @@ import { Divider } from '@/components/custom/Divider';
 import { ThemedText } from '@/components/ThemedText';
 import { APP_REPO_URL, APP_URLS } from '@/constants/app';
 import React, { useState, useEffect, useRef } from 'react';
-import { Linking, View, ScrollView, Pressable, Platform, Image, Modal } from 'react-native';
+import {
+  Alert,
+  Linking,
+  View,
+  ScrollView,
+  Pressable,
+  Platform,
+  Image,
+  Modal,
+  TextInput,
+  Share as RNShare,
+} from 'react-native';
+import ColorSwatch from 'iconsax-react-nativejs/dist/cjs/ColorSwatch';
+import ArchiveAdd from 'iconsax-react-nativejs/dist/cjs/ArchiveAdd';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
 import Sun1 from 'iconsax-react-nativejs/dist/cjs/Sun1';
 import Notification from 'iconsax-react-nativejs/dist/cjs/Notification';
@@ -23,19 +36,35 @@ import Lock1 from 'iconsax-react-nativejs/dist/cjs/Lock1';
 import TickCircle from 'iconsax-react-nativejs/dist/cjs/TickCircle';
 import Warning2 from 'iconsax-react-nativejs/dist/cjs/Warning2';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
+import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
+import DollarCircle from 'iconsax-react-nativejs/dist/cjs/DollarCircle';
+import Filter from 'iconsax-react-nativejs/dist/cjs/Filter';
+import Game from 'iconsax-react-nativejs/dist/cjs/Game';
 import { useRouter } from 'expo-router';
 import notifee, { AuthorizationStatus, AndroidImportance } from '@notifee/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import i18nInstanceSource from '@/components/i18n';
-import { Alert } from 'react-native';
 import { useThemeColor } from '@/hooks/useThemeColor';
-import { useCustomTheme } from '@/context/ThemeContext';
+import {
+  useCustomTheme,
+  ACCENT_OPTIONS,
+  AccentColorId,
+} from '@/context/ThemeContext';
 import { scheduleAllGiveawayTimers } from '@/lib/notifications';
+import { getOpenExternalPref, setOpenExternalPref } from '@/lib/openDealLink';
+import { SUPPORTED_CURRENCIES, CurrencyCode } from '@/lib/currency';
+import { useCurrency } from '@/hooks/useCurrency';
+import {
+  GIVEAWAY_PLATFORM_OPTIONS,
+  DEALS_STORE_OPTIONS,
+  formatGiveawayDefaultLabel,
+} from '@/lib/feedPrefs';
+import { useFeedPrefs } from '@/hooks/useFeedPrefs';
+import { buildFrappBackupJson, restoreFrappBackupJson } from '@/lib/backup';
 
 const NOTIFICATIONS_KEY = '@frapp_user_notifications_enabled';
-const LANGUAGE_KEY = '@frapp_user_language'
-
+const LANGUAGE_KEY = '@frapp_user_language';
 
 const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
@@ -57,8 +86,20 @@ export default function SettingsScreen() {
 
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [openExternal, setOpenExternal] = useState(false);
   const [socialsModalVisible, setSocialsModalVisible] = useState(false);
   const [languageModalVisible, setLanguageModalVisible] = useState(false);
+  const [starCount, setStarCount] = useState<string | null>(null);
+  const { currency, setCurrency } = useCurrency();
+  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+
+  const activeCurrencyMeta =
+    SUPPORTED_CURRENCIES.find((c) => c.code === currency) || SUPPORTED_CURRENCIES[0];
+
+  const handleSelectCurrency = async (code: CurrencyCode) => {
+    await setCurrency(code);
+    setCurrencyModalVisible(false);
+  };
 
   const tapCountRef = useRef(0);
   const tapTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,29 +115,105 @@ export default function SettingsScreen() {
 
   const backgroundColor = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
-  const { themeMode, toggleTheme } = useCustomTheme();
+  const {
+    themeMode,
+    toggleTheme,
+    amoledEnabled,
+    toggleAmoled,
+    accentColor,
+    accent,
+    setAccentColor,
+  } = useCustomTheme();
 
   const isDark = themeMode === 'dark';
-  const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
+  const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
   const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
   const monochromeIconColor = isDark ? '#ffffff' : '#000000';
   const iconWrapperBg = 'bg-zinc-500/10 dark:bg-zinc-400/10';
 
-  // This will now dynamically pick the correct name from the dictionary!
   const currentLanguageCode = i18n?.language || 'en';
-
-  // Quick defensive tip: use .split('-')[0] in case i18n returns regional variations like 'es-US'
   const shortLangCode = currentLanguageCode.split('-')[0];
   const activeLanguageName = LANGUAGE_NAMES[shortLangCode] || 'English';
+
+  const {
+    prefs: feedPrefs,
+    setDefaultGiveawayPlatforms,
+    setDefaultDealsStore,
+    setHideDlcs,
+  } = useFeedPrefs();
+  const [defaultFiltersModalVisible, setDefaultFiltersModalVisible] = useState(false);
+
+  const [backupModalVisible, setBackupModalVisible] = useState(false);
+  const [restoreInput, setRestoreInput] = useState('');
+  const [backupStatus, setBackupStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleExportBackup = async () => {
+    setBackupStatus(null);
+    try {
+      const { json, summary } = await buildFrappBackupJson();
+      await RNShare.share({
+        title: `frapp-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        message: json,
+      });
+      setBackupStatus({
+        type: 'success',
+        text: `Exported ${summary.savedCount} saved, ${summary.claimedCount} claimed & ${summary.alertsCount} alerts.`,
+      });
+    } catch (err: any) {
+      setBackupStatus({
+        type: 'error',
+        text: err?.message || 'Could not export backup.',
+      });
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    setBackupStatus(null);
+    try {
+      const summary = await restoreFrappBackupJson(restoreInput);
+      setRestoreInput('');
+      setBackupStatus({
+        type: 'success',
+        text: `Restored ${summary.savedCount} saved, ${summary.claimedCount} claimed & ${summary.alertsCount} alerts! Restart app to apply theme/language.`,
+      });
+    } catch (err: any) {
+      setBackupStatus({
+        type: 'error',
+        text: err?.message || 'Restore failed.',
+      });
+    }
+  };
+
+  const activeDealsDefaultLabel =
+    DEALS_STORE_OPTIONS.find((s) => s.id === feedPrefs.defaultDealsStore)?.label || 'All Stores';
+
+  const toggleDefaultGiveawayPlatform = (platformId: string) => {
+    const current = feedPrefs.defaultGiveawayPlatforms;
+    const next = current.includes(platformId)
+      ? current.filter((id) => id !== platformId)
+      : [...current, platformId];
+    setDefaultGiveawayPlatforms(next);
+  };
+
+  // Load saved external browser preference
+  useEffect(() => {
+    getOpenExternalPref().then(setOpenExternal);
+  }, []);
+
+  const handleToggleExternalBrowser = async (value: boolean) => {
+    setOpenExternal(value);
+    await setOpenExternalPref(value);
+  };
 
   const handleSelectLanguage = async (
     langCode: 'en' | 'fr' | 'es' | 'zh' | 'sw' | 'hi' | 'pt' | 'jp' | 'de'
   ) => {
     try {
-      // 1. Save language preference to storage
       await AsyncStorage.setItem(LANGUAGE_KEY, langCode);
-
-      // 2. Change active i18n language
       try {
         await i18n.changeLanguage(langCode);
       } catch (e) {
@@ -109,33 +226,27 @@ export default function SettingsScreen() {
     }
   };
 
-  const [starCount, setStarCount] = useState<string | null>(null);
-
-useEffect(() => {
-  const fetchGithubStars = async () => {
-    try {
-      // Shields.io proxies & caches GitHub star counts, bypassing rate limits
-      const response = await fetch(
-        'https://img.shields.io/github/stars/brianali-codes/frapp.json'
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        // data.value returns formatted strings like "21" or "1.2k"
-        if (data?.value) {
-          setStarCount(data.value);
+  useEffect(() => {
+    const fetchGithubStars = async () => {
+      try {
+        const response = await fetch(
+          'https://img.shields.io/github/stars/brianali-codes/frapp.json'
+        );
+        if (response.ok) {
+          const data = await response.json();
+          if (data?.value) {
+            setStarCount(data.value);
+          }
         }
+      } catch (error) {
+        console.warn('Failed to fetch GitHub stars:', error);
       }
-    } catch (error) {
-      console.warn('Failed to fetch GitHub stars:', error);
-    }
-  };
+    };
 
-  fetchGithubStars();
-}, []);
+    fetchGithubStars();
+  }, []);
 
-// Formatted display text
-const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
+  const formattedStars = starCount ? `${starCount} stars` : 'fetching star count...';
 
   useEffect(() => {
     async function syncNotificationState() {
@@ -163,48 +274,51 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
       if (tapTimeoutRef.current) clearTimeout(tapTimeoutRef.current);
     };
   }, []);
+
   const cleanVersion = (versionStr: string) => {
     return versionStr.replace(/[^0-9.]/g, '');
   };
 
   const handleNotificationToggle = async (newValue: boolean) => {
-  try {
-    if (newValue) {
-      const settings = await notifee.requestPermission();
-      const isGranted =
-        settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
-        settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
+    try {
+      if (newValue) {
+        const settings = await notifee.requestPermission();
+        const isGranted =
+          settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
+          settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
 
-      if (!isGranted) {
-        Alert.alert(
-          t('notifications.permissionDeniedTitle', 'Permissions Required'),
-          t('notifications.permissionDeniedMsg', 'Please enable notifications in system settings to receive giveaway alerts.'),
-          [
-            { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-            { text: t('common.settings', 'Open Settings'), onPress: () => Linking.openSettings() },
-          ]
-        );
-        setNotificationsEnabled(false);
+        if (!isGranted) {
+          Alert.alert(
+            t('notifications.permissionDeniedTitle', 'Permissions Required'),
+            t(
+              'notifications.permissionDeniedMsg',
+              'Please enable notifications in system settings to receive giveaway alerts.'
+            ),
+            [
+              { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+              {
+                text: t('common.settings', 'Open Settings'),
+                onPress: () => Linking.openSettings(),
+              },
+            ]
+          );
+          setNotificationsEnabled(false);
+          await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(false));
+          return;
+        }
+
+        await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(true));
+        setNotificationsEnabled(true);
+        await scheduleAllGiveawayTimers();
+      } else {
+        await notifee.cancelAllNotifications();
         await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(false));
-        return;
+        setNotificationsEnabled(false);
       }
-
-      // 1. Save preference & update state
-      await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(true));
-      setNotificationsEnabled(true);
-
-      // 2. RE-SCHEDULE NOTIFICATIONS IMMEDIATELY
-      await scheduleAllGiveawayTimers();
-    } else {
-      // Cancel all pending notification triggers
-      await notifee.cancelAllNotifications();
-      await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(false));
-      setNotificationsEnabled(false);
+    } catch (error) {
+      console.error('Failed to toggle notifications:', error);
     }
-  } catch (error) {
-    console.error('Failed to toggle notifications:', error);
-  }
-};
+  };
 
   const triggerTestNotification = async () => {
     try {
@@ -227,21 +341,24 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
     } catch (error) {
       setModalConfig({
         title: t('modals.testFailedTitle', 'Test Trigger Failed'),
-        message: t('modals.testFailedMessage', 'Could not execute instantaneous payload render. Confirm local application target permissions.'),
+        message: t(
+          'modals.testFailedMessage',
+          'Could not execute instantaneous payload render. Confirm local application target permissions.'
+        ),
         type: 'error',
         actionText: t('modals.dismiss', 'Dismiss'),
-        onAction: () => setModalVisible(false)
+        onAction: () => setModalVisible(false),
       });
       setModalVisible(true);
     }
   };
 
-
-
   const handleCheckVersion = async () => {
     setIsCheckingUpdate(true);
     try {
-      const response = await fetch('https://api.github.com/repos/Brianali-codes/FRAPP/releases/latest');
+      const response = await fetch(
+        'https://api.github.com/repos/Brianali-codes/FRAPP/releases/latest'
+      );
       if (!response.ok) throw new Error();
 
       const data = await response.json();
@@ -253,28 +370,39 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
       if (remoteClean && remoteClean !== localClean) {
         setModalConfig({
           title: t('updateModal.title', 'Update Available'),
-          message: t('updateModal.description', 'A newer version of the app ({{latest}}) is out. Upgrade from your current build ({{current}}) to get access to the latest changes.', { latest: rawLatestVersion, current: CURRENT_VERSION }),
+          message: t(
+            'updateModal.description',
+            'A newer version of the app ({{latest}}) is out. Upgrade from your current build ({{current}}) to get access to the latest changes.',
+            { latest: rawLatestVersion, current: CURRENT_VERSION }
+          ),
           type: 'update',
           actionText: t('updateModal.updateNow', 'Update Now'),
-          onAction: () => Linking.openURL(data.html_url || APP_REPO_URL)
+          onAction: () => Linking.openURL(data.html_url || APP_REPO_URL),
         });
       } else {
         setModalConfig({
           title: t('modals.upToDateTitle', 'Up to Date'),
-          message: t('modals.upToDateMessage', 'You are already running our latest version ({{version}}). No updates needed.', { version: CURRENT_VERSION }),
+          message: t(
+            'modals.upToDateMessage',
+            'You are already running our latest version ({{version}}). No updates needed.',
+            { version: CURRENT_VERSION }
+          ),
           type: 'success',
           actionText: t('modals.upToDateAction', 'Awesome'),
-          onAction: () => setModalVisible(false)
+          onAction: () => setModalVisible(false),
         });
       }
       setModalVisible(true);
     } catch (error) {
       setModalConfig({
         title: t('modals.checkFailedTitle', 'Check Failed'),
-        message: t('modals.checkFailedMessage', 'Could not complete version cross-reference check at this time. Please check your network connection and try again.'),
+        message: t(
+          'modals.checkFailedMessage',
+          'Could not complete version cross-reference check at this time. Please check your network connection and try again.'
+        ),
         type: 'error',
         actionText: t('modals.failedAction', 'Close'),
-        onAction: () => setModalVisible(false)
+        onAction: () => setModalVisible(false),
       });
       setModalVisible(true);
     } finally {
@@ -294,7 +422,7 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         <View className="flex-row items-center justify-between w-full mb-6">
           <Pressable className="flex-row items-center gap-2 flex-1 pr-2 active:opacity-90">
             <View
-              style={{ backgroundColor: '#9333ea' }}
+              style={{ backgroundColor: accent.primary }}
               className="w-9 h-9 rounded-xl overflow-hidden items-center justify-center shadow-sm shrink-0"
             >
               <Image
@@ -303,14 +431,15 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
                 resizeMode="cover"
               />
             </View>
-            <ThemedText numberOfLines={1} className="text-lg font-montBlack tracking-tight flex-shrink">
+            <ThemedText
+              numberOfLines={1}
+              className="text-lg font-montBlack tracking-tight flex-shrink"
+            >
               {t('header.title', 'Settings.')}
             </ThemedText>
           </Pressable>
 
           <View className="flex-row items-center gap-2">
-
-
             <Pressable
               onPress={toggleTheme}
               style={{ backgroundColor: isDark ? '#27272a' : '#f4f4f5' }}
@@ -326,7 +455,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         </View>
 
         <ThemedText className="text-zinc-500 dark:text-zinc-400 text-sm leading-relaxed mb-6 font-mont">
-          {t('header.subtitle', 'Customize your application behavior, fine-tune notifications, toggle display settings, or read open source credentials.')}
+          {t(
+            'header.subtitle',
+            'Customize your application behavior, fine-tune notifications, toggle display settings, or read open source credentials.'
+          )}
         </ThemedText>
 
         {/* SECTION: PREFERENCES */}
@@ -335,14 +467,36 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         </ThemedText>
 
         <View
-          style={[{ backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor }, Platform.select({ ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 4 : 8 }, shadowOpacity: isDark ? 0.35 : 0.10, shadowRadius: isDark ? 10 : 16 }, android: { elevation: isDark ? 4 : 5 } })]}
+          style={[
+            {
+              backgroundColor: cardBgColor,
+              borderWidth: 1,
+              borderColor: adaptiveBorderColor,
+            },
+            Platform.select({
+              ios: {
+                shadowColor: '#000000',
+                shadowOffset: { width: 0, height: isDark ? 4 : 8 },
+                shadowOpacity: isDark ? 0.35 : 0.1,
+                shadowRadius: isDark ? 10 : 16,
+              },
+              android: { elevation: isDark ? 4 : 5 },
+            }),
+          ]}
           className="rounded-2xl p-2 mb-6"
         >
           {/* THEME APPEARANCE ROW */}
-          <Pressable onPress={toggleTheme} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={toggleTheme}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
-                {isDark ? <Sun1 size="18" color={monochromeIconColor} variant="Broken" /> : <Moon size="18" color={monochromeIconColor} variant="Broken" />}
+                {isDark ? (
+                  <Sun1 size="18" color={monochromeIconColor} variant="Broken" />
+                ) : (
+                  <Moon size="18" color={monochromeIconColor} variant="Broken" />
+                )}
               </View>
               <ThemedText className="font-montBold text-sm">
                 {t('preferences.themeAppearance', 'Theme Appearance')}
@@ -350,7 +504,9 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
             </View>
             <View className="flex-row items-center gap-1.5">
               <ThemedText className="text-xs text-zinc-400 font-montBold capitalize">
-                {themeMode === 'dark' ? t('preferences.themeDark', 'Dark Mode') : t('preferences.themeLight', 'Light Mode')}
+                {themeMode === 'dark'
+                  ? t('preferences.themeDark', 'Dark Mode')
+                  : t('preferences.themeLight', 'Light Mode')}
               </ThemedText>
               <ArrowRight2 size="14" color="#a1a1aa" />
             </View>
@@ -358,8 +514,105 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
 
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
+          {/* AMOLED TRUE-BLACK ROW */}
+          <View className="flex-row items-center justify-between p-3">
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <Moon size="18" color={monochromeIconColor} variant="Bold" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.amoledTitle', 'AMOLED True-Black')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={2}
+                >
+                  {t('preferences.amoledSub', 'Pitch-black backgrounds for OLED displays')}
+                </ThemedText>
+              </View>
+            </View>
+            <Pressable
+              onPress={toggleAmoled}
+              className="active:opacity-60"
+              hitSlop={10}
+            >
+              {amoledEnabled && isDark ? (
+                <ToggleOnCircle size="42" color={accent.soft} variant="Bold" />
+              ) : (
+                <ToggleOffCircle
+                  size="42"
+                  color={isDark ? '#52525b' : '#a1a1aa'}
+                  variant="Outline"
+                />
+              )}
+            </Pressable>
+          </View>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* ACCENT COLOR PICKER ROW */}
+          <View className="p-3">
+            <View className="flex-row items-center justify-between mb-3">
+              <View className="flex-row items-center gap-3 flex-1 pr-3">
+                <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                  <ColorSwatch size="18" color={accent.soft} variant="Bold" />
+                </View>
+                <View className="flex-1">
+                  <ThemedText className="font-montBold text-sm">
+                    {t('preferences.accentTitle', 'Accent Color')}
+                  </ThemedText>
+                  <ThemedText
+                    className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                    numberOfLines={1}
+                  >
+                    {t('preferences.accentSub', 'Personalize buttons, badges & active tabs')}
+                  </ThemedText>
+                </View>
+              </View>
+              <ThemedText
+                style={{ color: accent.soft }}
+                className="text-xs font-montBold capitalize"
+              >
+                {accent.label}
+              </ThemedText>
+            </View>
+
+            <View className="flex-row items-center justify-between px-1">
+              {ACCENT_OPTIONS.map((option) => {
+                const isSelected = accentColor === option.id;
+                return (
+                  <Pressable
+                    key={option.id}
+                    onPress={() => setAccentColor(option.id as AccentColorId)}
+                    hitSlop={6}
+                    style={{
+                      backgroundColor: option.primary,
+                      borderWidth: isSelected ? 3 : 2,
+                      borderColor: isSelected
+                        ? isDark
+                          ? '#ffffff'
+                          : '#18181b'
+                        : 'transparent',
+                    }}
+                    className="w-10 h-10 rounded-full items-center justify-center active:opacity-75 shadow-sm"
+                  >
+                    {isSelected && (
+                      <TickCircle size="18" color="#ffffff" variant="Bold" />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
           {/* APP LANGUAGE SELECTION CELL */}
-          <Pressable onPress={() => setLanguageModalVisible(true)} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => setLanguageModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Global size="18" color={monochromeIconColor} variant="Broken" />
@@ -374,15 +627,115 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
               </View>
             </View>
             <View className="flex-row items-center gap-1.5">
-              <ThemedText className="text-xs text-purple-500 font-montBold">{activeLanguageName}</ThemedText>
+              <ThemedText style={{ color: accent.soft }} className="text-xs font-montBold">
+                {activeLanguageName}
+              </ThemedText>
               <ArrowRight2 size="14" color="#a1a1aa" />
             </View>
           </Pressable>
 
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
+          {/* LOCAL CURRENCY ROW */}
+          <Pressable
+            onPress={() => setCurrencyModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <DollarCircle size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.currencyTitle', 'Display Currency')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={1}
+                >
+                  {currency === 'USD'
+                    ? t('preferences.currencyUsdOnly', 'USD only ($)')
+                    : `${activeCurrencyMeta.code} (${activeCurrencyMeta.symbol.trim()}) alongside USD`}
+                </ThemedText>
+              </View>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <ThemedText style={{ color: accent.soft }} className="text-xs font-montBold">
+                {currency}
+              </ThemedText>
+              <ArrowRight2 size="16" color={isDark ? '#71717a' : '#a1a1aa'} variant="Linear" />
+            </View>
+          </Pressable>
 
-          {/* DYNAMIC TIMING ALERTS INTERACTION ROW */}
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* DEFAULT STARTUP FILTERS ROW */}
+          <Pressable
+            onPress={() => setDefaultFiltersModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <Filter size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.defaultFiltersTitle', 'Default Startup Filters')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={1}
+                >
+                  {formatGiveawayDefaultLabel(feedPrefs.defaultGiveawayPlatforms)} • {activeDealsDefaultLabel}
+                </ThemedText>
+              </View>
+            </View>
+            <ArrowRight2 size="14" color="#a1a1aa" />
+          </Pressable>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* HIDE DLCS & IN-GAME LOOT ROW */}
+          <View className="flex-row items-center justify-between p-3">
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <Game size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.hideDlcsTitle', 'Hide DLCs & Loot')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={2}
+                >
+                  {t(
+                    'preferences.hideDlcsSub',
+                    'Show only full games and playtests in the Giveaways feed'
+                  )}
+                </ThemedText>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => setHideDlcs(!feedPrefs.hideDlcs)}
+              className="active:opacity-60"
+              hitSlop={10}
+            >
+              {feedPrefs.hideDlcs ? (
+                <ToggleOnCircle size="42" color={accent.soft} variant="Bold" />
+              ) : (
+                <ToggleOffCircle
+                  size="42"
+                  color={isDark ? '#52525b' : '#a1a1aa'}
+                  variant="Outline"
+                />
+              )}
+            </Pressable>
+          </View>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* NOTIFICATION SETTINGS ROW */}
           <View className="flex-row items-center justify-between p-3">
             <View className="flex-row items-center gap-3 flex-1 pr-4">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
@@ -392,7 +745,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
                 <ThemedText className="font-montBold text-sm">
                   {t('preferences.notificationSettings', 'Notification Settings')}
                 </ThemedText>
-                <ThemedText className="text-[11px] text-zinc-400 mt-0.5 font-mont" numberOfLines={2}>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={2}
+                >
                   {t('preferences.notificationSettingsSub', 'Turn Notifications On or Off')}
                 </ThemedText>
               </View>
@@ -403,17 +759,93 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
               hitSlop={10}
             >
               {notificationsEnabled ? (
-                <ToggleOnCircle size="42" color="#a855f7" variant="Bold" />
+                <ToggleOnCircle size="42" color={accent.soft} variant="Bold" />
               ) : (
-                <ToggleOffCircle size="42" color={isDark ? '#52525b' : '#a1a1aa'} variant="Outline" />
+                <ToggleOffCircle
+                  size="42"
+                  color={isDark ? '#52525b' : '#a1a1aa'}
+                  variant="Outline"
+                />
               )}
             </Pressable>
           </View>
 
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
+          {/* OPEN IN EXTERNAL BROWSER ROW */}
+          <View className="flex-row items-center justify-between p-3">
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <ExportSquare size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.externalBrowserTitle', 'Open in External Browser')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={2}
+                >
+                  {t(
+                    'preferences.externalBrowserSub',
+                    'Launch Steam, Epic, or your default browser to stay signed in'
+                  )}
+                </ThemedText>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => handleToggleExternalBrowser(!openExternal)}
+              className="active:opacity-60"
+              hitSlop={10}
+            >
+              {openExternal ? (
+                <ToggleOnCircle size="42" color={accent.soft} variant="Bold" />
+              ) : (
+                <ToggleOffCircle
+                  size="42"
+                  color={isDark ? '#52525b' : '#a1a1aa'}
+                  variant="Outline"
+                />
+              )}
+            </Pressable>
+          </View>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* JSON BACKUP & RESTORE ROW */}
+          <Pressable
+            onPress={() => {
+              setBackupStatus(null);
+              setBackupModalVisible(true);
+            }}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <ArchiveAdd size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.backupTitle', 'Backup & Restore')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={1}
+                >
+                  {t('preferences.backupSub', 'Export or import your library & settings as JSON')}
+                </ThemedText>
+              </View>
+            </View>
+            <ArrowRight2 size="14" color="#a1a1aa" />
+          </Pressable>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
           {/* APP INTRODUCTION ONBOARDING */}
-          <Pressable onPress={() => router.push('/onboarding')} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => router.push('/onboarding')}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <InfoCircle size="18" color={monochromeIconColor} variant="Broken" />
@@ -432,8 +864,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
 
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
-          {/*  Report Bug*/}
-          <Pressable onPress={() => router.push('/report')} className="flex-row items-center justify-between p-3 active:opacity-60">
+          {/* REPORT BUG */}
+          <Pressable
+            onPress={() => router.push('/report')}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Warning2 size="18" color={monochromeIconColor} variant="Broken" />
@@ -453,7 +888,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
           {/* CHECK FOR UPDATES ACTION CELL */}
-          <Pressable onPress={handleCheckVersion} disabled={isCheckingUpdate} className="flex-row items-center justify-between p-3 active:opacity-60 disabled:opacity-50">
+          <Pressable
+            onPress={handleCheckVersion}
+            disabled={isCheckingUpdate}
+            className="flex-row items-center justify-between p-3 active:opacity-60 disabled:opacity-50"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Refresh2 size="18" color={monochromeIconColor} variant="Broken" />
@@ -468,7 +907,9 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
               </View>
             </View>
             <View className="flex-row items-center gap-1.5">
-              <ThemedText className="text-xs text-purple-500 font-montBold">{CURRENT_VERSION}</ThemedText>
+              <ThemedText style={{ color: accent.soft }} className="text-xs font-montBold">
+                {CURRENT_VERSION}
+              </ThemedText>
               <ArrowRight2 size="14" color="#a1a1aa" />
             </View>
           </Pressable>
@@ -480,11 +921,29 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         </ThemedText>
 
         <View
-          style={[{ backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor }, Platform.select({ ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 4 : 8 }, shadowOpacity: isDark ? 0.35 : 0.10, shadowRadius: isDark ? 10 : 16 }, android: { elevation: isDark ? 4 : 5 } })]}
+          style={[
+            {
+              backgroundColor: cardBgColor,
+              borderWidth: 1,
+              borderColor: adaptiveBorderColor,
+            },
+            Platform.select({
+              ios: {
+                shadowColor: '#000000',
+                shadowOffset: { width: 0, height: isDark ? 4 : 8 },
+                shadowOpacity: isDark ? 0.35 : 0.1,
+                shadowRadius: isDark ? 10 : 16,
+              },
+              android: { elevation: isDark ? 4 : 5 },
+            }),
+          ]}
           className="rounded-2xl p-2 mb-6"
         >
           {/* ABOUT DEVELOPER */}
-          <Pressable onPress={() => Linking.openURL('https://brian-ali.netlify.app')} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => Linking.openURL('https://brian-ali.netlify.app')}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <User size="18" color={monochromeIconColor} variant="Broken" />
@@ -504,7 +963,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
           {/* MORE APPS */}
-          <Pressable onPress={() => Linking.openURL('https://github.com/brianali-codes')} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => Linking.openURL('https://github.com/brianali-codes')}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Mobile size="18" color={monochromeIconColor} variant="Broken" />
@@ -524,7 +986,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
           {/* SOCIALS */}
-          <Pressable onPress={() => setSocialsModalVisible(true)} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => setSocialsModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Share size="18" color={monochromeIconColor} variant="Broken" />
@@ -544,7 +1009,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
           {/* Privacy Policy */}
-          <Pressable onPress={() => Linking.openURL('https://frappgiveaways.vercel.app/privacy-policy')} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => Linking.openURL('https://frappgiveaways.vercel.app/privacy-policy')}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Lock1 size="18" color={monochromeIconColor} variant="Broken" />
@@ -571,7 +1039,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           <Pressable
             onPress={() => Linking.openURL(APP_REPO_URL)}
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+              },
               Platform.select({
                 ios: {
                   shadowColor: '#000000',
@@ -584,39 +1056,39 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
             ]}
             className="rounded-2xl p-4 mb-3 active:opacity-85"
           >
-
-            {/* Main Hook */}
             <ThemedText className="font-montBlack text-base tracking-tight mb-1">
               {t('community.supportOpenSource', '100% Free & Transparent')}
             </ThemedText>
 
             <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-relaxed font-mont mb-4">
-              {t('community.supportOpenSourceSub', 'No ads, no tracking. If Frapp helped you grab game deals, consider dropping a star on GitHub!')}
+              {t(
+                'community.supportOpenSourceSub',
+                'No ads, no tracking. If Frapp helped you grab game deals, consider dropping a star on GitHub!'
+              )}
             </ThemedText>
 
-          
             <View
-             style={{
-                  borderColor: adaptiveBorderColor,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
+              style={{
+                borderColor: adaptiveBorderColor,
+                backgroundColor: isDark
+                  ? 'rgba(255, 255, 255, 0.03)'
+                  : 'rgba(0, 0, 0, 0.02)',
               }}
               className="flex-row items-center justify-between px-3.5 py-2.5 rounded-xl border"
             >
-             
-
-              <View 
-              style={{
-                  borderColor: adaptiveBorderColor,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-              }}
-              className="bg-purple-600 p-3 rounded-lg ">
+              <View
+                style={{
+                  backgroundColor: accent.primary,
+                }}
+                className="p-3 rounded-lg"
+              >
                 <ThemedText className="font-montBlack text-xs text-white">
                   {t('community.starGithub', 'Star Us')}
                 </ThemedText>
               </View>
 
-               <View className="flex-row items-center gap-2">
-                <Star1 size="16" color="#9333ea" variant="Bold" />
+              <View className="flex-row items-center gap-2">
+                <Star1 size="16" color={accent.primary} variant="Bold" />
                 <ThemedText className="font-montBold text-xs text-zinc-700 dark:text-zinc-200">
                   {formattedStars}
                 </ThemedText>
@@ -627,7 +1099,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
           {/* 2. KO-FI & PATREON SUPPORT CARD */}
           <View
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+              },
               Platform.select({
                 ios: {
                   shadowColor: '#000000',
@@ -647,17 +1123,20 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
             </View>
 
             <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-relaxed mb-4 font-mont">
-              {t('community.buyCoffeeSub', 'Help keep the servers running and the coffee flowing! A small donation helps us maintain the project and add new features.')}
+              {t(
+                'community.buyCoffeeSub',
+                'Help keep the servers running and the coffee flowing! A small donation helps us maintain the project and add new features.'
+              )}
             </ThemedText>
 
-            {/* Responsive Equal Action Tiles */}
             <View className="flex-row items-center gap-3 w-full">
-              {/* Ko-fi Button */}
               <Pressable
                 onPress={() => Linking.openURL('https://ko-fi.com/brianalicodes')}
                 style={{
                   borderColor: adaptiveBorderColor,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.03)'
+                    : 'rgba(0, 0, 0, 0.02)',
                 }}
                 className="flex-1 flex-row items-center justify-center gap-2 py-3 px-2 rounded-xl border active:opacity-70"
               >
@@ -667,12 +1146,13 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
                 </ThemedText>
               </Pressable>
 
-              {/* Patreon Button */}
               <Pressable
                 onPress={() => Linking.openURL('https://www.patreon.com/c/brianali_codes')}
                 style={{
                   borderColor: adaptiveBorderColor,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.03)'
+                    : 'rgba(0, 0, 0, 0.02)',
                 }}
                 className="flex-1 flex-row items-center justify-center gap-2 py-3 px-2 rounded-xl border active:opacity-70"
               >
@@ -689,8 +1169,29 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         <ThemedText className="text-[11px] uppercase font-montBold tracking-widest text-zinc-400 mb-2.5 ml-1">
           {t('sections.providers', 'Data Providers.')}
         </ThemedText>
-        <View style={[{ backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor }, Platform.select({ ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 4 : 8 }, shadowOpacity: isDark ? 0.35 : 0.10, shadowRadius: isDark ? 10 : 16 }, android: { elevation: isDark ? 4 : 5 } })]} className="rounded-2xl p-2">
-          <Pressable onPress={() => Linking.openURL(APP_URLS.GAME_POWER_URL)} className="flex-row items-center justify-between p-3 active:opacity-60">
+        <View
+          style={[
+            {
+              backgroundColor: cardBgColor,
+              borderWidth: 1,
+              borderColor: adaptiveBorderColor,
+            },
+            Platform.select({
+              ios: {
+                shadowColor: '#000000',
+                shadowOffset: { width: 0, height: isDark ? 4 : 8 },
+                shadowOpacity: isDark ? 0.35 : 0.1,
+                shadowRadius: isDark ? 10 : 16,
+              },
+              android: { elevation: isDark ? 4 : 5 },
+            }),
+          ]}
+          className="rounded-2xl p-2"
+        >
+          <Pressable
+            onPress={() => Linking.openURL(APP_URLS.GAME_POWER_URL)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Global size="18" color={monochromeIconColor} variant="Broken" />
@@ -707,7 +1208,10 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
             <ArrowRight2 size="14" color="#a1a1aa" />
           </Pressable>
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
-          <Pressable onPress={() => Linking.openURL(APP_URLS.CHEAP_SHARK_URL)} className="flex-row items-center justify-between p-3 active:opacity-60">
+          <Pressable
+            onPress={() => Linking.openURL(APP_URLS.CHEAP_SHARK_URL)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
             <View className="flex-row items-center gap-3">
               <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
                 <Global size="18" color={monochromeIconColor} variant="Broken" />
@@ -735,7 +1239,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
       >
         <View className="flex-1 items-center justify-center bg-black/60 px-6">
           <View
-            style={{ backgroundColor: isDark ? '#1e1e24' : '#ffffff', borderColor: adaptiveBorderColor, borderWidth: 1 }}
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: adaptiveBorderColor,
+              borderWidth: 1,
+            }}
             className="w-full rounded-3xl p-6 items-center shadow-2xl max-w-sm"
           >
             <Pressable
@@ -776,6 +1284,102 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         </View>
       </Modal>
 
+      {/* JSON BACKUP & RESTORE MODAL */}
+      <Modal
+        visible={backupModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setBackupModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setBackupModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                {t('preferences.backupModalTitle', 'Local JSON Backup')}
+              </ThemedText>
+              <Pressable
+                onPress={() => setBackupModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText className="font-mont text-[11px] text-zinc-400 mb-4">
+              Export your saved games, claimed archive, price alerts, and preferences—no cloud or account needed.
+            </ThemedText>
+
+            <Button
+              type="primary"
+              text={t('preferences.exportJson', 'Export / Share Backup JSON')}
+              onPress={handleExportBackup}
+              className="w-full mb-4"
+            />
+
+            <ThemedText
+              style={{ color: accent.soft }}
+              className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+            >
+              Restore from JSON
+            </ThemedText>
+
+            <TextInput
+              value={restoreInput}
+              onChangeText={setRestoreInput}
+              placeholder='Paste your {"app":"FRAPP", ...} backup JSON here'
+              placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+              multiline
+              textAlignVertical="top"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{
+                backgroundColor: cardBgColor,
+                borderColor: adaptiveBorderColor,
+                color: isDark ? '#ffffff' : '#18181b',
+                height: 110,
+              }}
+              className="rounded-2xl p-3 border font-mont text-xs mb-3"
+            />
+
+            {backupStatus && (
+              <View
+                className={`rounded-xl px-3 py-2 mb-3 ${
+                  backupStatus.type === 'error' ? 'bg-red-500/15' : 'bg-emerald-500/15'
+                }`}
+              >
+                <ThemedText
+                  style={{
+                    color: backupStatus.type === 'error' ? '#f87171' : '#34d399',
+                  }}
+                  className="text-[11px] font-montBold"
+                >
+                  {backupStatus.text}
+                </ThemedText>
+              </View>
+            )}
+
+            <Button
+              type="dark"
+              text={t('preferences.restoreJson', 'Restore Backup')}
+              onPress={handleRestoreBackup}
+              className="w-full"
+            />
+          </View>
+        </View>
+      </Modal>
+
       {/* --- SOCIALS CONNECT SELECTION MODAL --- */}
       <Modal
         animationType="fade"
@@ -785,7 +1389,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
       >
         <View className="flex-1 items-center justify-center bg-black/60 px-6">
           <View
-            style={{ backgroundColor: isDark ? '#1e1e24' : '#ffffff', borderColor: adaptiveBorderColor, borderWidth: 1 }}
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: adaptiveBorderColor,
+              borderWidth: 1,
+            }}
             className="w-full rounded-3xl p-6 shadow-2xl max-w-sm"
           >
             <Pressable
@@ -823,7 +1431,247 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
         </View>
       </Modal>
 
-      {/* --- TWO-LANGUAGE MODAL COMPONENT SELECTION LAYER --- */}
+      {/* CURRENCY PICKER MODAL */}
+      <Modal
+        visible={currencyModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCurrencyModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setCurrencyModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                {t('preferences.currencyModalTitle', 'Display Currency')}
+              </ThemedText>
+              <Pressable
+                onPress={() => setCurrencyModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText className="font-mont text-[11px] text-zinc-400 mb-4">
+              {t(
+                'preferences.currencyModalSub',
+                'Shows approximate local prices alongside USD using daily cached rates.'
+              )}
+            </ThemedText>
+
+            <View className="gap-2">
+              {SUPPORTED_CURRENCIES.map((item) => {
+                const isSelected = currency === item.code;
+                return (
+                  <Pressable
+                    key={item.code}
+                    onPress={() => handleSelectCurrency(item.code)}
+                    style={{
+                      backgroundColor: isSelected ? accent.tintBg : cardBgColor,
+                      borderColor: isSelected
+                        ? accent.primary
+                        : isDark
+                          ? 'rgba(255,255,255,0.06)'
+                          : 'rgba(0,0,0,0.05)',
+                      borderWidth: 1,
+                    }}
+                    className="flex-row items-center justify-between px-3.5 py-3 rounded-2xl active:opacity-75"
+                  >
+                    <View className="flex-row items-center gap-3">
+                      <View
+                        style={{ backgroundColor: accent.tintBg }}
+                        className="w-9 h-9 rounded-xl items-center justify-center"
+                      >
+                        <ThemedText
+                          style={{ color: accent.soft }}
+                          className="font-montBlack text-xs"
+                        >
+                          {item.symbol.trim()}
+                        </ThemedText>
+                      </View>
+                      <View>
+                        <ThemedText className="font-montBold text-sm">
+                          {item.code}
+                        </ThemedText>
+                        <ThemedText className="font-mont text-[11px] text-zinc-400">
+                          {item.label}
+                        </ThemedText>
+                      </View>
+                    </View>
+
+                    {isSelected && (
+                      <TickCircle size="20" color={accent.primary} variant="Bold" />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* DEFAULT STARTUP FILTERS MODAL */}
+      <Modal
+        visible={defaultFiltersModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDefaultFiltersModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setDefaultFiltersModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+              maxHeight: '80%',
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                {t('preferences.defaultFiltersModalTitle', 'Default Startup Filters')}
+              </ThemedText>
+              <Pressable
+                onPress={() => setDefaultFiltersModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText className="font-mont text-[11px] text-zinc-400 mb-4">
+              {t(
+                'preferences.defaultFiltersModalSub',
+                'Choose which platforms load automatically when you open FRAPP.'
+              )}
+            </ThemedText>
+
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+              {/* Giveaways Multi-Platform Defaults */}
+              <ThemedText
+                style={{ color: accent.soft }}
+                className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+              >
+                Giveaways Platforms (Multi-select)
+              </ThemedText>
+              <View className="flex-row flex-wrap gap-2 mb-5">
+                <Pressable
+                  onPress={() => setDefaultGiveawayPlatforms([])}
+                  style={{
+                    backgroundColor:
+                      feedPrefs.defaultGiveawayPlatforms.length === 0 ? accent.primary : cardBgColor,
+                    borderColor:
+                      feedPrefs.defaultGiveawayPlatforms.length === 0
+                        ? accent.primary
+                        : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="px-3 py-1.5 rounded-full active:opacity-75"
+                >
+                  <ThemedText
+                    style={{
+                      color:
+                        feedPrefs.defaultGiveawayPlatforms.length === 0
+                          ? '#ffffff'
+                          : isDark
+                            ? '#d4d4d8'
+                            : '#3f3f46',
+                    }}
+                    className="text-xs font-montBold"
+                  >
+                    All
+                  </ThemedText>
+                </Pressable>
+
+                {GIVEAWAY_PLATFORM_OPTIONS.map((opt) => {
+                  const selected = feedPrefs.defaultGiveawayPlatforms.includes(opt.id);
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => toggleDefaultGiveawayPlatform(opt.id)}
+                      style={{
+                        backgroundColor: selected ? accent.primary : cardBgColor,
+                        borderColor: selected ? accent.primary : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                        }}
+                        className="text-xs font-montBold"
+                      >
+                        {opt.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Deals Single-Store Default */}
+              <ThemedText
+                style={{ color: accent.soft }}
+                className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+              >
+                Game Deals Store
+              </ThemedText>
+              <View className="flex-row flex-wrap gap-2 mb-4">
+                {DEALS_STORE_OPTIONS.map((store) => {
+                  const selected = feedPrefs.defaultDealsStore === store.id;
+                  return (
+                    <Pressable
+                      key={store.id}
+                      onPress={() => setDefaultDealsStore(store.id)}
+                      style={{
+                        backgroundColor: selected ? accent.primary : cardBgColor,
+                        borderColor: selected ? accent.primary : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                        }}
+                        className="text-xs font-montBold"
+                      >
+                        {store.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            <Button
+              type="primary"
+              text={t('common.done', 'Done')}
+              onPress={() => setDefaultFiltersModalVisible(false)}
+              className="w-full mt-2"
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- LANGUAGE MODAL SELECTION LAYER --- */}
       <Modal
         animationType="fade"
         transparent={true}
@@ -832,7 +1680,11 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
       >
         <View className="flex-1 items-center justify-center bg-black/60 px-6">
           <View
-            style={{ backgroundColor: isDark ? '#1e1e24' : '#ffffff', borderColor: adaptiveBorderColor, borderWidth: 1 }}
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: adaptiveBorderColor,
+              borderWidth: 1,
+            }}
             className="w-full rounded-3xl p-6 shadow-2xl max-w-sm"
           >
             <Pressable
@@ -847,106 +1699,31 @@ const formattedStars = starCount ? `${starCount} stars` : '★ star repo';
             </ThemedText>
 
             <View className="gap-3 w-full mb-2">
-              <Pressable
-                onPress={() => handleSelectLanguage('en')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">English</ThemedText>
-                {currentLanguageCode.startsWith('en') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('es')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">Español</ThemedText>
-                {currentLanguageCode.startsWith('es') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('jp')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">日本語</ThemedText>
-                {currentLanguageCode.startsWith('jp') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('sw')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">Kiswahili</ThemedText>
-                {currentLanguageCode.startsWith('sw') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-
-
-              <Pressable
-                onPress={() => handleSelectLanguage('pt')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">Português</ThemedText>
-                {currentLanguageCode.startsWith('pt') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('hi')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">हिन्दी</ThemedText>
-                {currentLanguageCode.startsWith('hi') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('zh')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">中文</ThemedText>
-                {currentLanguageCode.startsWith('zh') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('fr')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">Français</ThemedText>
-                {currentLanguageCode.startsWith('fr') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectLanguage('de')}
-                style={{ backgroundColor: cardBgColor }}
-                className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
-              >
-                <ThemedText className="font-montBold text-sm">Deutsch</ThemedText>
-                {currentLanguageCode.startsWith('de') && (
-                  <TickCircle size="20" color="#a855f7" variant="Bold" />
-                )}
-              </Pressable>
+              {(
+                [
+                  ['en', 'English'],
+                  ['es', 'Español'],
+                  ['jp', '日本語'],
+                  ['sw', 'Kiswahili'],
+                  ['pt', 'Português'],
+                  ['hi', 'हिन्दी'],
+                  ['zh', '中文'],
+                  ['fr', 'Français'],
+                  ['de', 'Deutsch'],
+                ] as const
+              ).map(([code, label]) => (
+                <Pressable
+                  key={code}
+                  onPress={() => handleSelectLanguage(code)}
+                  style={{ backgroundColor: cardBgColor }}
+                  className="flex-row items-center justify-between p-4 rounded-xl active:opacity-70"
+                >
+                  <ThemedText className="font-montBold text-sm">{label}</ThemedText>
+                  {currentLanguageCode.startsWith(code) && (
+                    <TickCircle size="20" color={accent.soft} variant="Bold" />
+                  )}
+                </Pressable>
+              ))}
             </View>
           </View>
         </View>

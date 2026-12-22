@@ -1,252 +1,126 @@
-import '@/components/i18n'; 
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { CustomThemeProvider, useCustomTheme } from '@/context/ThemeContext';
-import { Stack, useRouter, useNavigationContainerRef } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
-import { View, ActivityIndicator, Image, Modal, Linking, Pressable } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
-import * as SplashScreen from 'expo-splash-screen';
-import 'react-native-reanimated';
-import "../global.css";
-import { initNotifications, scheduleAllGiveawayTimers } from '@/lib/notifications';
-import { useAssets } from 'expo-asset';
+import { Tabs, usePathname, router } from 'expo-router';
+import React from 'react';
+import { Platform, View, Dimensions, TouchableOpacity } from 'react-native';
+import { useCustomTheme } from '@/context/ThemeContext';
 import { ThemedText } from '@/components/ThemedText';
-import Button from '@/components/custom/Button';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import CloseCircle from 'iconsax-react-nativejs/dist/cjs/CloseCircle';
-import { useTranslation } from 'react-i18next';
-import {
-  useFonts,
-  Montserrat_400Regular,
-  Montserrat_700Bold,
-  Montserrat_800ExtraBold,
-  Montserrat_900Black,
-} from '@expo-google-fonts/montserrat';
+import { ChatAssistantModal } from '@/components/ChatAssistantModal';
+import DollarCircle from 'iconsax-react-nativejs/dist/cjs/DollarCircle';
+import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
+import HeartCircle from 'iconsax-react-nativejs/dist/cjs/HeartCircle';
+import Setting from 'iconsax-react-nativejs/dist/cjs/Setting';
 
-const NOTIFICATIONS_KEY = '@app_notifications_enabled';
-const LANGUAGE_KEY = '@frapp_user_language';
-const CURRENT_VERSION = 'v1.1.7';
+const TABS = [
+  { name: 'index', href: '/', title: 'Get', icon: Gift },
+  { name: 'deals', href: '/deals', title: 'Deals', icon: DollarCircle },
+  { name: 'saved', href: '/saved', title: 'Saved', icon: HeartCircle },
+  { name: 'settings', href: '/settings', title: 'Set', icon: Setting },
+];
 
-SplashScreen.preventAutoHideAsync();
-
-function RootLayoutContent() {
-  const { t, i18n } = useTranslation(); 
-  const { themeMode } = useCustomTheme();
-  const router = useRouter();
-  const rootNavigationRef = useNavigationContainerRef();
-  const [isCheckingStorage, setIsCheckingStorage] = useState(true);
-  const [isNavigationReady, setIsNavigationReady] = useState(false);
-  const [targetRoute, setTargetRoute] = useState<'/(tabs)' | '/onboarding'>('/(tabs)');
-
-  const [updateModalVisible, setUpdateModalVisible] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState({ latestTag: '', downloadUrl: 'https://frappgiveaways.vercel.app' });
+function FloatingTabBar() {
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
+  const pathname = usePathname();
 
   const isDark = themeMode === 'dark';
-  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
 
-  const cleanVersion = (versionStr: string) => {
-    return versionStr.replace(/[^0-9.]/g, '');
-  };
+  const glassBgColor = isDark
+    ? amoledEnabled
+      ? 'rgba(17, 17, 20, 0.96)'
+      : 'rgba(44, 44, 53, 0.95)'
+    : 'rgba(241, 242, 246, 0.95)';
+  const glassBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+  const activeCapsuleColor = accent.primary;
+  const inactiveTintColor = isDark ? '#a1a1aa' : '#71717a';
 
-  const [assets, assetsError] = useAssets([require('@/assets/images/FRAPP_ICON1.png')]);
-
-  const [fontsLoaded, fontError] = useFonts({
-    'Mont-Regular': Montserrat_400Regular,
-    'Mont-Bold': Montserrat_700Bold,
-    'Mont-ExtraBold': Montserrat_800ExtraBold,
-    'Mont-Black': Montserrat_900Black,
-  });
-
-  // Restore saved language preference on app launch
-  useEffect(() => {
-    async function restoreLanguage() {
-      try {
-        const savedLanguage = await AsyncStorage.getItem(LANGUAGE_KEY);
-        if (savedLanguage) {
-          await i18n.changeLanguage(savedLanguage);
-        }
-      } catch (e) {
-        console.error('Failed to load saved language on launch:', e);
-      }
-    }
-
-    restoreLanguage();
-  }, [i18n]);
-
-  // Sync scheduled giveaway notifications on app launch
-  useEffect(() => {
-    const syncNotificationsOnLaunch = async () => {
-      try {
-        const savedSetting = await AsyncStorage.getItem(NOTIFICATIONS_KEY);
-        const isEnabled = savedSetting !== null ? JSON.parse(savedSetting) : true;
-
-        if (isEnabled) {
-          await scheduleAllGiveawayTimers();
-        }
-      } catch (error) {
-        console.error('Failed to sync notifications on launch:', error);
-      }
-    };
-
-    syncNotificationsOnLaunch();
-  }, []);
-
-  useEffect(() => {
-    async function checkFirstLaunch() {
-      try {
-        const hasLaunchedBefore = await SecureStore.getItemAsync('frapp_has_launched');
-
-        if (hasLaunchedBefore === null) {
-          await SecureStore.setItemAsync('frapp_has_launched', 'true');
-          await SecureStore.setItemAsync(`frapp_seen_update_${CURRENT_VERSION}`, 'true');
-          setTargetRoute('/onboarding');
-        }
-      } catch (error) {
-        console.error('Initialization error querying storage context:', error);
-      } finally {
-        setIsCheckingStorage(false);
-      }
-    }
-    checkFirstLaunch();
-  }, []);
-
-  useEffect(() => {
-    async function silentLaunchUpdateCheck() {
-      try {
-        const response = await fetch('https://api.github.com/repos/Brianali-codes/FRAPP/releases/latest');
-        if (!response.ok) return;
-
-        const data = await response.json();
-        const rawLatestVersion = data.tag_name;
-
-        if (rawLatestVersion) {
-          const localClean = cleanVersion(CURRENT_VERSION);
-          const remoteClean = cleanVersion(rawLatestVersion);
-
-          if (remoteClean && remoteClean !== localClean) {
-            setUpdateInfo({
-              latestTag: rawLatestVersion,
-              downloadUrl: 'https://frappgiveaways.vercel.app'
-            });
-            setUpdateModalVisible(true);
-          }
-        }
-      } catch (error) {
-        console.log('Silent update verification check bypassed (likely offline state).');
-      }
-    }
-
-    if (!isCheckingStorage && fontsLoaded && assets) {
-      silentLaunchUpdateCheck();
-    }
-  }, [isCheckingStorage, fontsLoaded, assets]);
-
-  useEffect(() => {
-    const unsubscribe = rootNavigationRef?.addListener('state', () => {
-      setIsNavigationReady(true);
-    });
-    return unsubscribe;
-  }, [rootNavigationRef]);
-
-  useEffect(() => {
-    const isAppReady = !isCheckingStorage && (fontsLoaded || fontError) && (assets || assetsError);
-
-    if (isAppReady && isNavigationReady) {
-      SplashScreen.hideAsync();
-      
-      // Request permission and schedule local alarm.
-      initNotifications();
-
-      if (targetRoute === '/onboarding') {
-        router.replace('/onboarding');
-      }
-    }
-  }, [isCheckingStorage, fontsLoaded, fontError, assets, assetsError, isNavigationReady, targetRoute]);
-
-  if (isCheckingStorage || !fontsLoaded || !assets) {
-    return (
-      <View className="flex-1 items-center justify-center bg-zinc-950">
-        <Image
-          source={require('@/assets/images/FRAPP_ICON1.png')}
-          style={{ width: 96, height: 96, borderRadius: 16 }}
-          className="w-24 h-24"
-          resizeMode="cover"
-        />
-        <ActivityIndicator size="small" color="#a855f7" className="mt-8" />
-        <StatusBar style="light" />
-      </View>
-    );
-  }
+  const screenWidth = Dimensions.get('window').width;
+  const TAB_BAR_WIDTH = 280;
 
   return (
-    <ThemeProvider value={themeMode === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="onboarding" options={{ gestureEnabled: false, animation: 'fade' }} />
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="+not-found" options={{ headerShown: true }} />
-      </Stack>
+    <View
+      style={[
+        {
+          position: 'absolute',
+          bottom: Platform.OS === 'ios' ? 30 : 20,
+          width: TAB_BAR_WIDTH,
+          left: (screenWidth - TAB_BAR_WIDTH) / 2,
+          height: 56,
+          borderRadius: 9999,
+          backgroundColor: glassBgColor,
+          borderWidth: 1.5,
+          borderColor: glassBorderColor,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-around',
+          overflow: 'hidden',
+        },
+        Platform.select({
+          ios: {
+            backdropFilter: 'blur(20px)',
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 10 },
+            shadowOpacity: isDark ? 0.40 : 0.15,
+            shadowRadius: 20,
+          },
+          android: {
+            elevation: 8,
+          },
+        }),
+      ]}
+    >
+      {TABS.map((tab) => {
+        const focused = pathname === tab.href || (tab.href === '/' && pathname === '/');
+        const color = focused ? '#ffffff' : inactiveTintColor;
 
-      <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
-
-      <Modal
-        animationType="fade"
-        transparent={true}
-        visible={updateModalVisible}
-        onRequestClose={() => setUpdateModalVisible(false)}
-      >
-        <View className="flex-1 items-center justify-center bg-black/60 px-6">
-          <View
-            style={{ backgroundColor: isDark ? '#1e1e24' : '#ffffff', borderColor: adaptiveBorderColor, borderWidth: 1 }}
-            className="w-full rounded-3xl p-6 items-center shadow-2xl max-w-sm"
+        return (
+          <TouchableOpacity
+            key={tab.name}
+            activeOpacity={0.8}
+            onPress={() => router.push(tab.href as any)}
+            style={{
+              paddingHorizontal: focused ? 14 : 0,
+              paddingVertical: 8,
+              borderRadius: 100,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 3,
+              backgroundColor: focused ? activeCapsuleColor : 'transparent',
+              minWidth: focused ? 75 : 40,
+            }}
           >
-            <Pressable
-              onPress={() => setUpdateModalVisible(false)}
-              className="absolute top-4 right-4 active:opacity-60 z-10"
-            >
-              <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
-            </Pressable>
-
-            <ThemedText className="font-montBlack text-lg text-center mt-2 mb-1 tracking-tight">
-              {t('updateModal.title')}
-            </ThemedText>
-
-            <ThemedText className="font-montBold text-purple-500 text-xs text-center uppercase tracking-wider mb-4">
-              {t('updateModal.subtitle', { version: updateInfo.latestTag })}
-            </ThemedText>
-
-            <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-[14px] text-center leading-relaxed mb-6 px-2">
-              {t('updateModal.description', { latest: updateInfo.latestTag, current: CURRENT_VERSION })}
-            </ThemedText>
-
-            <View className="flex-row items-center gap-3 w-full">
-              <Button
-                type="dark"
-                text={t('updateModal.later')}
-                onPress={() => setUpdateModalVisible(false)}
-                className="flex-1 font-montBold"
-              />
-              <Button
-                type="primary"
-                text={t('updateModal.updateNow')}
-                onPress={() => {
-                  setUpdateModalVisible(false);
-                  Linking.openURL(updateInfo.downloadUrl);
-                }}
-                className="flex-1 font-montBold"
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </ThemeProvider>
+            <tab.icon variant={focused ? 'Bold' : 'Broken'} color={color} size={22} />
+            {focused && (
+              <ThemedText
+                style={{ color: '#ffffff' }}
+                className="font-montBlack text-xs tracking-tight"
+                numberOfLines={1}
+              >
+                {tab.title}
+              </ThemedText>
+            )}
+          </TouchableOpacity>
+        );
+      })}
+    </View>
   );
 }
 
-export default function RootLayout() {
+export default function TabLayout() {
   return (
-    <CustomThemeProvider>
-      <RootLayoutContent />
-    </CustomThemeProvider>
+    <View style={{ flex: 1 }}>
+      <Tabs
+        tabBar={() => <FloatingTabBar />}
+        screenOptions={{
+          headerShown: false,
+        }}
+      >
+        <Tabs.Screen name="index" />
+        <Tabs.Screen name="deals" />
+        <Tabs.Screen name="report" />
+        <Tabs.Screen name="saved" options={{ href: null }} />
+        <Tabs.Screen name="settings" options={{ href: null }} />
+      </Tabs>
+
+      <ChatAssistantModal />
+    </View>
   );
 }

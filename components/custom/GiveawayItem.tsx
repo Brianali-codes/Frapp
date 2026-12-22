@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useViewedItem } from '@/lib/viewedItems';
 import {
-  Linking,
   View,
   Platform,
   Pressable,
@@ -11,10 +11,10 @@ import {
   ScrollView,
   Dimensions,
   PanResponder,
-  Animated
+  Animated,
 } from 'react-native';
 import { Image } from 'expo-image';
-import * as WebBrowser from 'expo-web-browser';
+import { openDealLink } from '@/lib/openDealLink';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemedText } from '@/components/ThemedText';
 import { ThemedView } from '@/components/ThemedView';
@@ -32,7 +32,8 @@ import TimerStart from 'iconsax-react-nativejs/dist/cjs/TimerStart';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
-
+import * as Haptics from 'expo-haptics';
+import QuickContextMenu from '@/components/custom/QuickContextMenu';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -89,7 +90,7 @@ function FavoriteButton({
   className,
   iconSize = '18',
   inactiveColor,
-  hitSlop
+  hitSlop,
 }: FavoriteButtonProps) {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const sparkleAnim = useRef(new Animated.Value(0)).current;
@@ -214,7 +215,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
 
     const meta: StoreMeta = {
       name: s.storeName,
-      icon: fullIcon
+      icon: fullIcon,
     };
 
     compiledMap[s.storeID] = meta;
@@ -229,11 +230,21 @@ export default function GiveawayItem({
   variant = 'normal',
   ctaText,
   isSaved = false,
-  onToggleSave = () => { }
+  onToggleSave = () => { },
 }: GiveawayItemProps) {
-  const { themeMode } = useCustomTheme();
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
   const { t } = useTranslation();
   const [modalVisible, setModalVisible] = useState(false);
+  const [contextMenuVisible, setContextMenuVisible] = useState(false);
+
+  const handleLongPressCard = () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch {
+      // No-op on unsupported devices
+    }
+    setContextMenuVisible(true);
+  };
   const [localIsSaved, setLocalIsSaved] = useState(isSaved);
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
   const translateY = useRef(new Animated.Value(0)).current;
@@ -251,6 +262,12 @@ export default function GiveawayItem({
   } | null>(null);
 
   const activeCtaText = ctaText || t('deals.claim');
+  const { isViewed, isNew, markViewed } = useViewedItem(giveaway.id, giveaway.published_date);
+
+  const handleOpenModal = () => {
+    markViewed();
+    setModalVisible(true);
+  };
 
   useEffect(() => {
     if (modalVisible) {
@@ -280,9 +297,9 @@ export default function GiveawayItem({
           isStoreFetchPending = true;
           const res = await fetch('https://www.cheapshark.com/api/1.0/stores', {
             headers: {
-              'Accept': 'application/json',
-              'User-Agent': 'GameDealsApp/1.0'
-            }
+              Accept: 'application/json',
+              'User-Agent': 'GameDealsApp/1.0',
+            },
           });
           if (res.ok) {
             const rawStores: CheapSharkStore[] = await res.json();
@@ -301,7 +318,9 @@ export default function GiveawayItem({
     };
 
     loadStoreMetadata();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -352,9 +371,7 @@ export default function GiveawayItem({
           if (stored) {
             const parsed: FreeGiveaway[] = JSON.parse(stored);
 
-            const exists = parsed.some(
-              (item) => item.id === giveaway.id
-            );
+            const exists = parsed.some((item) => item.id === giveaway.id);
 
             setLocalIsSaved(exists);
           } else {
@@ -417,20 +434,9 @@ export default function GiveawayItem({
   };
 
   const handleOpenClaimSite = async () => {
+    markViewed();
     const targetUrl = giveaway.open_giveaway_url || giveaway.open_giveaway || giveaway.game_url;
-    if (!targetUrl) return;
-    try {
-      await WebBrowser.openBrowserAsync(targetUrl, {
-        toolbarColor: isDark ? '#2c2c35' : '#f1f2f6',
-        controlsColor: '#9333ea',
-        secondaryToolbarColor: isDark ? '#1c1c1e' : '#ffffff',
-        enableBarCollapsing: true,
-        showTitle: true,
-      });
-    } catch (error) {
-      console.error('Failed to launch in-app web view layer:', error);
-      if (targetUrl) Linking.openURL(targetUrl);
-    }
+    await openDealLink(targetUrl, isDark);
   };
 
   const handleShare = async () => {
@@ -444,7 +450,7 @@ export default function GiveawayItem({
           price: t('deals.free_uppercase'),
           saved: plainSavedVal || '0',
           platform: displayPlatform,
-          url: targetUrl
+          url: targetUrl,
         }),
         title: giveaway.title,
       });
@@ -454,17 +460,18 @@ export default function GiveawayItem({
   };
 
   const getStoreMeta = (): StoreMeta | null => {
-    const rawTarget = (giveaway.platforms || giveaway.platform || giveaway.storeID || '').toString().trim().toLowerCase();
+    const rawTarget = (giveaway.platforms || giveaway.platform || giveaway.storeID || '')
+      .toString()
+      .trim()
+      .toLowerCase();
     if (!rawTarget) return null;
 
-    // 1. Cross-check against GamerPower API platform mapping dictionary first
     for (const key of Object.keys(GAMERPOWER_PLATFORMS_MAP)) {
       if (rawTarget === key || rawTarget.includes(key)) {
         return GAMERPOWER_PLATFORMS_MAP[key];
       }
     }
 
-    // 2. Fall back to CheapShark store dictionary
     if (storeMap[rawTarget]) return storeMap[rawTarget];
 
     for (const key of Object.keys(storeMap)) {
@@ -477,24 +484,26 @@ export default function GiveawayItem({
   };
 
   const storeMetaInfo = getStoreMeta();
-  const displayPlatform = storeMetaInfo?.name ||
-    (giveaway.platforms || giveaway.platform ? (giveaway.platforms || giveaway.platform) : t('deals.store', 'Digital Store'));
+  const displayPlatform =
+    storeMetaInfo?.name ||
+    (giveaway.platforms || giveaway.platform
+      ? giveaway.platforms || giveaway.platform
+      : t('deals.store', 'Digital Store'));
   const currentStoreIcon = storeMetaInfo?.icon || null;
 
   const isDark = themeMode === 'dark';
   const isCompact = variant === 'compact';
   const isMinimal = variant === 'minimal';
 
-  const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
+  const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
   const minimalBgColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
 
-  const adaptiveBorderColor = isDark
-    ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(0, 0, 0, 0.3)';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.3)';
 
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-  const iconColor = isDark ? '#a78bfa' : '#7c3aed';
+  const iconColor = isDark ? accent.iconDark : accent.iconLight;
 
   const worthValue = giveaway.worth || 'N/A';
   const hasWorth = worthValue !== 'N/A' && worthValue !== '0' && worthValue !== '$0.00';
@@ -536,11 +545,20 @@ export default function GiveawayItem({
     <>
       {/* MINIMAL VARIANT */}
       {isMinimal && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-4 p-2.5 flex-row gap-3 border"
-            style={{ backgroundColor: minimalBgColor, borderColor: adaptiveBorderColor }}
+            style={{
+              backgroundColor: minimalBgColor,
+              borderColor: adaptiveBorderColor,
+              opacity: isViewed ? 0.62 : 1,
+            }}
           >
             <View className="relative w-24 h-24 rounded-xl overflow-hidden bg-zinc-800">
               <Image source={{ uri: imageUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
@@ -551,12 +569,15 @@ export default function GiveawayItem({
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 12, height: 12 }} contentFit="contain" />
                 ) : (
-                  <Shop size="10" color="#c084fc" variant="Bold" />
+                  <Shop size="10" color={accent.iconDark} variant="Bold" />
                 )}
               </View>
 
               {hasWorth && (
-                <View className="absolute bottom-1 left-1 bg-purple-600 px-1 py-0.5 rounded shadow-sm">
+                <View
+                  style={{ backgroundColor: accent.primary }}
+                  className="absolute bottom-1 left-1 px-1 py-0.5 rounded shadow-sm"
+                >
                   <Text className="text-[7px] font-montBlack text-white uppercase tracking-tight">
                     {worthValue} {t('deals.store').toUpperCase()}
                   </Text>
@@ -566,10 +587,17 @@ export default function GiveawayItem({
 
             <View className="flex-1 justify-between py-0.5">
               <View>
-                <View className="flex-row items-center justify-between mb-0.5 pr-1">
-                  <ThemedText numberOfLines={1} className="font-montBlack text-sm flex-1 tracking-tight">
+                <View className="flex-row items-center gap-1.5 mb-0.5 pr-1">
+                  <ThemedText numberOfLines={1} className="font-montBlack text-sm flex-shrink tracking-tight">
                     {giveaway.title}
                   </ThemedText>
+                  {isNew && (
+                    <View className="bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 rounded">
+                      <Text className="text-[8px] font-montBlack text-emerald-400 uppercase tracking-wider">
+                        NEW
+                      </Text>
+                    </View>
+                  )}
                 </View>
                 <ThemedText className="text-zinc-500 dark:text-zinc-400 text-[11px] leading-normal font-mont" numberOfLines={2}>
                   {giveaway.description}
@@ -622,16 +650,26 @@ export default function GiveawayItem({
 
       {/* COMPACT VARIANT */}
       {isCompact && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-4 p-3 flex-row gap-3"
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                opacity: isViewed ? 0.62 : 1,
+              },
               Platform.select({
                 ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 2 : 4 }, shadowOpacity: isDark ? 0.25 : 0.06, shadowRadius: isDark ? 8 : 10 },
-                android: { elevation: isDark ? 2 : 3 }
-              })
+                android: { elevation: isDark ? 2 : 3 },
+              }),
             ]}
           >
             <View className="relative w-28 h-28 rounded-xl overflow-hidden bg-zinc-800">
@@ -643,12 +681,15 @@ export default function GiveawayItem({
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 14, height: 14 }} contentFit="contain" />
                 ) : (
-                  <Shop size="12" color="#c084fc" variant="Bold" />
+                  <Shop size="12" color={accent.iconDark} variant="Bold" />
                 )}
               </View>
 
               {hasWorth && (
-                <View className="absolute bottom-1.5 left-1.5 bg-purple-600 px-1.5 py-0.5 rounded shadow-sm">
+                <View
+                  style={{ backgroundColor: accent.primary }}
+                  className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded shadow-sm"
+                >
                   <Text className="text-[8px] font-montBlack text-white uppercase tracking-wider">
                     {worthValue} {t('deals.store').toUpperCase()}
                   </Text>
@@ -658,9 +699,18 @@ export default function GiveawayItem({
 
             <View className="flex-1 justify-between py-0.5">
               <View>
-                <ThemedText numberOfLines={1} className="font-montBlack text-sm tracking-tight mb-1">
-                  {giveaway.title}
-                </ThemedText>
+                <View className="flex-row items-center gap-1.5 mb-1">
+                  <ThemedText numberOfLines={1} className="font-montBlack text-sm flex-shrink tracking-tight">
+                    {giveaway.title}
+                  </ThemedText>
+                  {isNew && (
+                    <View className="bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 rounded">
+                      <Text className="text-[8px] font-montBlack text-emerald-400 uppercase tracking-wider">
+                        NEW
+                      </Text>
+                    </View>
+                  )}
+                </View>
                 <ThemedText className="text-zinc-500 dark:text-zinc-400 text-[11px] leading-snug font-mont" numberOfLines={2}>
                   {giveaway.description}
                 </ThemedText>
@@ -712,16 +762,27 @@ export default function GiveawayItem({
 
       {/* NORMAL VARIANT */}
       {!isMinimal && !isCompact && (
-        <Pressable onPress={() => setModalVisible(true)} className="active:opacity-95">
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
           <ThemedView
             key={giveaway.id}
             className="rounded-2xl mb-5"
             style={[
-              { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor, overflow: 'hidden' },
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                overflow: 'hidden',
+                opacity: isViewed ? 0.62 : 1,
+              },
               Platform.select({
                 ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: isDark ? 4 : 5 }, shadowOpacity: isDark ? 0.22 : 0.06, shadowRadius: isDark ? 8 : 10 },
-                android: { elevation: isDark ? 2 : 4 }
-              })
+                android: { elevation: isDark ? 2 : 4 },
+              }),
             ]}
           >
             <View className="relative w-full h-40 bg-zinc-900">
@@ -733,16 +794,22 @@ export default function GiveawayItem({
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
                 ) : (
-                  <Shop size="14" color="#c084fc" variant="Bold" />
+                  <Shop size="14" color={accent.iconDark} variant="Bold" />
                 )}
-                <Text className="text-[9px] font-montBlack text-purple-300 uppercase tracking-wider">
+                <Text
+                  style={{ color: accent.iconDark }}
+                  className="text-[9px] font-montBlack uppercase tracking-wider"
+                >
                   {displayPlatform}
                 </Text>
               </View>
 
               {/* TOP RIGHT VALUE BADGE */}
               {hasWorth && (
-                <View className="absolute top-3 right-3 bg-purple-600 px-2.5 py-1 rounded-md shadow-sm">
+                <View
+                  style={{ backgroundColor: accent.primary }}
+                  className="absolute top-3 right-3 px-2.5 py-1 rounded-md shadow-sm"
+                >
                   <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
                     {worthValue} {t('deals.store').toUpperCase()}
                   </Text>
@@ -751,9 +818,18 @@ export default function GiveawayItem({
             </View>
 
             <View className="p-4">
-              <ThemedText numberOfLines={1} className="font-montBlack text-sm tracking-tight mb-0.5">
-                {giveaway.title}
-              </ThemedText>
+              <View className="flex-row items-center gap-1.5 mb-0.5">
+                <ThemedText numberOfLines={1} className="font-montBlack text-sm flex-shrink tracking-tight">
+                  {giveaway.title}
+                </ThemedText>
+                {isNew && (
+                  <View className="bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 rounded">
+                    <Text className="text-[8px] font-montBlack text-emerald-400 uppercase tracking-wider">
+                      NEW
+                    </Text>
+                  </View>
+                )}
+              </View>
               <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont mb-3" numberOfLines={2}>
                 {giveaway.description}
               </ThemedText>
@@ -769,10 +845,10 @@ export default function GiveawayItem({
                     onPress={handleOpenClaimSite}
                     className="flex-row items-center gap-1"
                   >
-                    <ThemedText style={{ color: '#9333ea' }} className="text-[10px] font-montBlack uppercase tracking-widest">
+                    <ThemedText style={{ color: accent.primary }} className="text-[10px] font-montBlack uppercase tracking-widest">
                       {activeCtaText}
                     </ThemedText>
-                    <ArrowCircleRight size="14" color="#9333ea" variant="Bold" />
+                    <ArrowCircleRight size="14" color={accent.primary} variant="Bold" />
                   </Pressable>
                 </Animated.View>
 
@@ -795,7 +871,7 @@ export default function GiveawayItem({
                       containerStyle={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
                       className="p-2 rounded-xl border active:opacity-60"
                       iconSize="15"
-                      inactiveColor={isDark ? '#a78bfa' : '#9333ea'}
+                      inactiveColor={iconColor}
                       hitSlop={10}
                     />
 
@@ -808,12 +884,12 @@ export default function GiveawayItem({
                         style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
                         className="p-2 rounded-xl border"
                       >
-                        <ExportSquare size="15" color={isDark ? '#a78bfa' : '#9333ea'} variant="Outline" />
+                        <ExportSquare size="15" color={iconColor} variant="Outline" />
                       </Pressable>
                     </Animated.View>
 
                     <Pressable onPress={handleShare} hitSlop={10} style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }} className="p-2 rounded-xl border active:opacity-60">
-                      <ShareIcon size="15" color={isDark ? '#a78bfa' : '#9333ea'} variant="Outline" />
+                      <ShareIcon size="15" color={iconColor} variant="Outline" />
                     </Pressable>
                   </View>
                 </View>
@@ -839,11 +915,11 @@ export default function GiveawayItem({
           <Animated.View
             style={{
               height: SCREEN_HEIGHT * 0.7,
-              backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+              backgroundColor: modalBgColor,
               borderTopLeftRadius: 32,
               borderTopRightRadius: 32,
               overflow: 'hidden',
-              transform: [{ translateY }]
+              transform: [{ translateY }],
             }}
             className="w-full flex-col shadow-2xl"
           >
@@ -859,7 +935,7 @@ export default function GiveawayItem({
                 />
               ) : (
                 <View className="w-full h-full items-center justify-center bg-zinc-900">
-                  <Game size="40" color="#9333ea" variant="Broken" />
+                  <Game size="40" color={accent.primary} variant="Broken" />
                 </View>
               )}
               <View className="absolute inset-0 bg-black/35" />
@@ -871,13 +947,19 @@ export default function GiveawayItem({
                 />
               </View>
 
-              <View className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg border border-purple-500/30 flex-row items-center gap-2">
+              <View
+                style={{ borderColor: accent.tintBg, borderWidth: 1 }}
+                className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg flex-row items-center gap-2"
+              >
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
                 ) : (
-                  <Shop size="14" color="#c084fc" variant="Bold" />
+                  <Shop size="14" color={accent.iconDark} variant="Bold" />
                 )}
-                <Text className="text-[10px] font-montBlack text-purple-400 tracking-wider uppercase">
+                <Text
+                  style={{ color: accent.iconDark }}
+                  className="text-[10px] font-montBlack tracking-wider uppercase"
+                >
                   {displayPlatform}
                 </Text>
               </View>
@@ -947,7 +1029,7 @@ export default function GiveawayItem({
 
                 {giveaway.instructions ? (
                   <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                    <ThemedText className="font-montBold text-[12px] mb-1 text-purple-500">
+                    <ThemedText style={{ color: accent.soft }} className="font-montBold text-[12px] mb-1">
                       {t('giveaways.tracking.instructions_title')}
                     </ThemedText>
                     <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -956,7 +1038,7 @@ export default function GiveawayItem({
                   </View>
                 ) : hasWorth && (
                   <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                    <ThemedText className="font-montBold text-[12px] mb-1 text-purple-500">
+                    <ThemedText style={{ color: accent.soft }} className="font-montBold text-[12px] mb-1">
                       {t('deals.breakdown_title')}
                     </ThemedText>
                     <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -971,7 +1053,7 @@ export default function GiveawayItem({
                   borderTopWidth: 1,
                   borderColor: adaptiveBorderColor,
                   paddingBottom: Platform.OS === 'ios' ? 30 : 15,
-                  backgroundColor: isDark ? '#1e1e24' : '#ffffff'
+                  backgroundColor: modalBgColor,
                 }}
                 className="flex-row items-center gap-3 px-5 pt-3.5"
               >
@@ -982,7 +1064,7 @@ export default function GiveawayItem({
                     containerStyle={{ backgroundColor: cardBgColor }}
                     className="w-11 h-11 rounded-2xl flex-row items-center justify-center active:opacity-75"
                     iconSize="18"
-                    inactiveColor={isDark ? '#a78bfa' : '#7c3aed'}
+                    inactiveColor={iconColor}
                   />
 
                   <Pressable
@@ -991,7 +1073,7 @@ export default function GiveawayItem({
                     style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
                     className="p-2.5 rounded-xl border active:opacity-60"
                   >
-                    <ShareIcon size="16" color={isDark ? "#a78bfa" : "#7c3aed"} variant="Broken" />
+                    <ShareIcon size="16" color={iconColor} variant="Broken" />
                   </Pressable>
                 </View>
 
@@ -1000,8 +1082,8 @@ export default function GiveawayItem({
                     onPressIn={handleClaimPressIn}
                     onPressOut={handleClaimPressOut}
                     onPress={handleOpenClaimSite}
-                    style={{ backgroundColor: '#9333ea' }}
-                    className="w-full h-11 rounded-full flex-row items-center justify-center gap-2 shadow-lg shadow-purple-500/20"
+                    style={{ backgroundColor: accent.primary }}
+                    className="w-full h-11 rounded-full flex-row items-center justify-center gap-2 shadow-lg"
                   >
                     <Gift size="16" color="#ffffff" variant="Broken" />
                     <ThemedText className="text-white font-montBlack text-xs uppercase tracking-wider">
@@ -1014,6 +1096,26 @@ export default function GiveawayItem({
           </Animated.View>
         </View>
       </Modal>
+
+      <QuickContextMenu
+        visible={contextMenuVisible}
+        onClose={() => setContextMenuVisible(false)}
+        title={giveaway.title}
+        subtitle={`${displayPlatform} • ${hasWorth ? `${worthValue} → FREE` : t('deals.free_uppercase', 'FREE')}`}
+        imageUri={imageUri}
+        url={giveaway.open_giveaway_url || giveaway.open_giveaway || giveaway.game_url}
+        isSaved={localIsSaved}
+        shareMessage={t('deals.share_message', {
+          title: giveaway.title,
+          price: t('deals.free_uppercase'),
+          saved: worthValue.replace(/[^0-9.]/g, '') || '0',
+          platform: displayPlatform,
+          url: giveaway.open_giveaway_url || giveaway.open_giveaway || giveaway.game_url || '',
+        })}
+        onToggleSave={handleToggle}
+        onOpenLink={handleOpenClaimSite}
+      />
+
     </>
   );
 }

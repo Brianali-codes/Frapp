@@ -1,7 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { ScrollView, View, Pressable, Image, Platform, LayoutAnimation, TextInput } from 'react-native';
-import { useRouter } from 'expo-router';
-import Setting from 'iconsax-react-nativejs/dist/cjs/Setting';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
 import Sun1 from 'iconsax-react-nativejs/dist/cjs/Sun1';
 import WifiSquare from 'iconsax-react-nativejs/dist/cjs/WifiSquare';
@@ -19,13 +17,25 @@ import i18nInstanceSource from '@/components/i18n';
 import DealItem from '@/components/custom/DealItem';
 import BestDealsCarousel from '@/components/custom/BestDealsCarousel';
 import Button from '@/components/custom/Button';
+import OfflineCacheBanner from '@/components/custom/OfflineCacheBanner';
+import RecentSearchChips from '@/components/custom/RecentSearchChips';
 import { ThemedText } from '@/components/ThemedText';
 
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { useCustomTheme } from '@/context/ThemeContext';
+import { useFeedPrefs } from '@/hooks/useFeedPrefs';
+import { loadFeedCache, saveFeedCache } from '@/lib/feedCache';
+import {
+  loadRecentSearches,
+  addRecentSearch,
+  removeRecentSearch,
+  clearRecentSearches,
+} from '@/lib/recentSearches';
 import { FreeGiveaway } from '@/types';
 
 const LAYOUT_STORAGE_KEY = '@deals_layout_variant';
+const DEALS_CACHE_KEY = '@frapp_cache_deals';
+const STEAM_ICON_URI = 'https://www.cheapshark.com/img/stores/icons/0.png';
 
 const PLATFORMS = [
   { id: 'all', key: 'deals.stores.all', label: 'All Stores', iconUri: null },
@@ -119,12 +129,9 @@ function CarouselSkeleton({ isDark, cardBgColor, adaptiveBorderColor }: { isDark
         }}
         className="rounded-2xl overflow-hidden w-full mb-2"
       >
-        {/* Banner Image Skeleton */}
         <View style={{ height: 160, backgroundColor: shimmerBg }} className="w-full relative justify-between p-3">
           <View className="flex-row justify-between items-center w-full">
-            {/* Savings / Discount Badge Skeleton */}
             <View className="w-24 h-5 rounded-md" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-            {/* Store Badge Skeleton */}
             <View className="w-20 h-5 rounded-lg flex-row items-center px-1.5 gap-1" style={{ backgroundColor: isDark ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.15)' }}>
               <View className="w-3.5 h-3.5 rounded-sm" style={{ backgroundColor: shimmerBg }} />
               <View className="w-11 h-2.5 rounded" style={{ backgroundColor: shimmerBg }} />
@@ -132,28 +139,22 @@ function CarouselSkeleton({ isDark, cardBgColor, adaptiveBorderColor }: { isDark
           </View>
         </View>
 
-        {/* Content Details */}
         <View className="p-4">
           <View className="mb-2">
-            {/* Title Skeleton */}
             <View className="w-3/4 h-4.5 rounded-md mb-2" style={{ backgroundColor: shimmerBg }} />
-            {/* Description Skeleton Lines */}
             <View className="w-full h-3 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
             <View className="w-4/5 h-3 rounded" style={{ backgroundColor: shimmerBg }} />
           </View>
 
-          {/* Bottom Bar Divider */}
           <View
             style={{ borderTopWidth: 1, borderColor: borderLine }}
             className="flex-row items-center justify-between pt-3 mt-1"
           >
-            {/* Left: View Deal Link Button Skeleton */}
             <View className="flex-row items-center gap-1.5">
               <View className="w-16 h-4 rounded-md" style={{ backgroundColor: isDark ? 'rgba(147, 51, 234, 0.35)' : 'rgba(147, 51, 234, 0.25)' }} />
               <View className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: isDark ? 'rgba(147, 51, 234, 0.35)' : 'rgba(147, 51, 234, 0.25)' }} />
             </View>
 
-            {/* Right: Original Price & Sale Price Pill Skeleton */}
             <View className="flex-row items-center gap-2">
               <View className="w-20 h-5 rounded" style={{ backgroundColor: shimmerBg }} />
             </View>
@@ -161,7 +162,6 @@ function CarouselSkeleton({ isDark, cardBgColor, adaptiveBorderColor }: { isDark
         </View>
       </View>
 
-      {/* Carousel Pagination Dots Skeleton */}
       <View className="flex-row items-center justify-center mt-2">
         {[0, 1, 2, 3, 4].map((_, dotIndex) => (
           <View
@@ -188,8 +188,6 @@ function CarouselSkeleton({ isDark, cardBgColor, adaptiveBorderColor }: { isDark
 function CardListSkeleton({ isDark, cardBgColor, adaptiveBorderColor, variant }: { isDark: boolean; cardBgColor: string; adaptiveBorderColor: string; variant: 'normal' | 'compact' }) {
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const borderLine = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
-  const greenPill = isDark ? 'rgba(34, 197, 94, 0.25)' : 'rgba(34, 197, 94, 0.2)';
-  const purpleButton = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const buttonBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const mockItems = [1, 2, 3, 4, 5];
 
@@ -207,73 +205,57 @@ function CardListSkeleton({ isDark, cardBgColor, adaptiveBorderColor, variant }:
         >
           {variant === 'normal' ? (
             <View>
-              {/* Normal Card Top Image Skeleton */}
               <View style={{ height: 150, backgroundColor: shimmerBg }} className="w-full relative justify-between p-3">
                 <View className="flex-col justify-between items-start h-full">
-                  {/* Store / Savings Tag Skeleton */}
                   <View className="w-32 h-5 rounded-md" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-                  {/* Action Buttons Skeleton */}
                   <View className="flex-row items-center gap-2">
                     <View className="w-8 h-8 rounded-xl items-center justify-center" style={{ backgroundColor: buttonBg }} />
-              
                   </View>
                 </View>
               </View>
 
-              {/* Normal Card Details */}
               <View className="p-4">
                 <View className="w-3/4 h-4.5 rounded-md mb-2" style={{ backgroundColor: shimmerBg }} />
                 <View className="w-full h-3 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
                 <View className="w-1/2 h-3 rounded mb-3" style={{ backgroundColor: shimmerBg }} />
 
-                {/* Bottom Row */}
                 <View
                   style={{ borderTopWidth: 1, borderColor: borderLine }}
                   className="flex-row items-center justify-between pt-3 mt-1"
                 >
                   <View className="w-24 h-4 rounded-md" style={{ backgroundColor: shimmerBg }} />
 
-                  <View className='flex-row items-center gap-3'>
+                  <View className="flex-row items-center gap-3">
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
                   </View>
-                   </View>
+                </View>
               </View>
             </View>
           ) : (
             <View className="p-3 flex-row items-center">
-              {/* Compact Thumbnail Image Skeleton */}
               <View
                 style={{ width: 84, height: 84, backgroundColor: shimmerBg }}
                 className="rounded-xl shrink-0 mr-3 relative justify-between p-1.5"
               >
                 <View className="w-5 h-5 rounded-lg" style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)' }} />
                 <View className="w-14 h-3 rounded-sm" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-
               </View>
 
-              {/* Compact Card Content */}
               <View className="flex-1 justify-between h-[84px] py-0.5">
                 <View>
-                  {/* Title Skeleton */}
                   <View className="w-5/6 h-4 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
-                  {/* Store / Deal Tag Skeleton */}
                   <View className="w-2/5 h-3 rounded-md" style={{ backgroundColor: shimmerBg }} />
                 </View>
 
-                {/* Bottom Row */}
                 <View className="flex-row items-center justify-between mt-auto">
-                  {/* Original Price / Rating Info Skeleton */}
                   <View className="w-16 h-3 rounded" style={{ backgroundColor: shimmerBg }} />
 
-                  {/* Price Tag & Action Buttons Skeleton */}
                   <View className="flex-row items-center gap-2">
-                    
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
                     <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttonBg }} />
-                    
                   </View>
                 </View>
               </View>
@@ -286,24 +268,32 @@ function CardListSkeleton({ isDark, cardBgColor, adaptiveBorderColor, variant }:
 }
 
 export default function FreeScreen() {
-  const router = useRouter();
   const scrollRef = useRef<ScrollView>(null);
   const searchInputRef = useRef<TextInput>(null);
+  const saveSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAppliedDefaultStoreRef = useRef<string | null>(null);
+
   const { t } = useTranslation(undefined, { i18n: i18nInstanceSource });
+  const { prefs: feedPrefs, loaded: prefsLoaded } = useFeedPrefs();
 
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [isOfflineCache, setIsOfflineCache] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState<number | null>(null);
   const [giveaways, setGiveaways] = useState<FreeGiveaway[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [layoutVariant, setLayoutVariant] = useState<'compact' | 'normal'>('compact');
 
   const [showFilterBar, setShowFilterBar] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
+  const [defaultsApplied, setDefaultsApplied] = useState(false);
   const [isAAA, setIsAAA] = useState(false);
+  const [steamworksOnly, setSteamworksOnly] = useState(false);
 
   // Search States
   const [showSearchBar, setShowSearchBar] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   const itemsPerPage = 10;
 
@@ -314,20 +304,41 @@ export default function FreeScreen() {
   const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
   const adaptiveBorderColor = isDark ? '#3a3a45' : '#e4e4e7';
 
-  // Load saved layout preference from AsyncStorage
+  // Sync startup default Deals store (also reacts live if edited in Settings)
   useEffect(() => {
-    const loadSavedLayout = async () => {
+    if (!prefsLoaded) return;
+
+    const defaultStore = feedPrefs.defaultDealsStore || 'all';
+    if (lastAppliedDefaultStoreRef.current !== defaultStore) {
+      lastAppliedDefaultStoreRef.current = defaultStore;
+      setSelectedPlatform(defaultStore);
+    }
+
+    setDefaultsApplied(true);
+  }, [prefsLoaded, feedPrefs.defaultDealsStore]);
+
+  // Load saved layout & recent searches on mount
+  useEffect(() => {
+    const loadSavedPrefs = async () => {
       try {
-        const savedLayout = await AsyncStorage.getItem(LAYOUT_STORAGE_KEY);
+        const [savedLayout, recent] = await Promise.all([
+          AsyncStorage.getItem(LAYOUT_STORAGE_KEY),
+          loadRecentSearches('deals'),
+        ]);
         if (savedLayout === 'normal' || savedLayout === 'compact') {
           setLayoutVariant(savedLayout);
         }
+        setRecentSearches(recent);
       } catch (error) {
-        console.error('Failed to load deals layout variant:', error);
+        console.error('Failed to load deals preferences:', error);
       }
     };
 
-    loadSavedLayout();
+    loadSavedPrefs();
+
+    return () => {
+      if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    };
   }, []);
 
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -336,7 +347,12 @@ export default function FreeScreen() {
     return giveaways.slice(startIndex, endIndex);
   }, [giveaways, startIndex, endIndex]);
 
-  const fetchData = async (storeId: string = 'all', query: string = '', aaaOnly: boolean = false) => {
+  const fetchData = async (
+    storeId: string = 'all',
+    query: string = '',
+    aaaOnly: boolean = false,
+    steamOnly: boolean = false
+  ) => {
     setIsLoading(true);
     setHasError(false);
     try {
@@ -349,6 +365,9 @@ export default function FreeScreen() {
       }
       if (aaaOnly) {
         url += `&AAA=1`;
+      }
+      if (steamOnly) {
+        url += `&steamworks=1`;
       }
 
       const response = await fetch(url, {
@@ -406,23 +425,52 @@ export default function FreeScreen() {
       });
 
       setGiveaways(normalizedData);
+      setIsOfflineCache(false);
+      setCacheUpdatedAt(Date.now());
+
+      // Cache the default deals feed for offline fallback
+      if (storeId === 'all' && !query.trim() && !aaaOnly && !steamOnly) {
+        saveFeedCache(DEALS_CACHE_KEY, normalizedData);
+      }
     } catch (error) {
       console.error('CheapShark network error:', error);
-      setHasError(true);
+
+      const cached = await loadFeedCache<FreeGiveaway>(DEALS_CACHE_KEY);
+      if (cached && cached.data.length > 0) {
+        setGiveaways(cached.data);
+        setCacheUpdatedAt(cached.updatedAt);
+        setIsOfflineCache(true);
+        setHasError(false);
+      } else {
+        setHasError(true);
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Debounced search / platform / AAA update trigger
+  // Debounced search / platform / AAA / Steamworks update trigger
   useEffect(() => {
+    if (!defaultsApplied) return;
+
     const handler = setTimeout(() => {
       setCurrentPage(1);
-      fetchData(selectedPlatform, searchQuery, isAAA);
+      fetchData(selectedPlatform, searchQuery, isAAA, steamworksOnly);
     }, 400);
 
-    return () => clearTimeout(handler);
-  }, [selectedPlatform, searchQuery, isAAA]);
+    if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    const trimmed = searchQuery.trim();
+    if (trimmed.length >= 2) {
+      saveSearchTimerRef.current = setTimeout(() => {
+        addRecentSearch('deals', trimmed).then(setRecentSearches);
+      }, 1500);
+    }
+
+    return () => {
+      clearTimeout(handler);
+      if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    };
+  }, [defaultsApplied, selectedPlatform, searchQuery, isAAA, steamworksOnly]);
 
   const safeScrollToTop = () => {
     setTimeout(() => {
@@ -433,6 +481,14 @@ export default function FreeScreen() {
   const handlePlatformChange = (platformId: string) => {
     setCurrentPage(1);
     setSelectedPlatform(platformId);
+  };
+
+  const handleSearchSubmit = () => {
+    if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    const trimmed = searchQuery.trim();
+    if (trimmed.length >= 2) {
+      addRecentSearch('deals', trimmed).then(setRecentSearches);
+    }
   };
 
   const handleNextPage = () => {
@@ -489,6 +545,8 @@ export default function FreeScreen() {
   const localizedMonth = t(`months.${monthKeys[currentMonthIndex]}`, monthDefaults[currentMonthIndex]);
 
   const hasNextPage = endIndex < giveaways.length;
+  const isDefaultView = selectedPlatform === 'all' && !searchQuery && !isAAA && !steamworksOnly;
+  const hasActiveFilter = showFilterBar || isAAA || steamworksOnly || selectedPlatform !== 'all';
 
   return (
     <View style={{ flex: 1, backgroundColor }}>
@@ -532,10 +590,10 @@ export default function FreeScreen() {
             {/* Filter Bar Toggle Icon */}
             <Pressable
               onPress={handleFilterBarToggle}
-              style={{ backgroundColor: showFilterBar || isAAA ? '#9333ea' : (isDark ? '#27272a' : '#f4f4f5') }}
+              style={{ backgroundColor: hasActiveFilter ? '#9333ea' : (isDark ? '#27272a' : '#f4f4f5') }}
               className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
             >
-              <Filter size="18" color={showFilterBar || isAAA ? '#ffffff' : (isDark ? '#f4f4f5' : '#3f3f46')} variant="Broken" />
+              <Filter size="18" color={hasActiveFilter ? '#ffffff' : (isDark ? '#f4f4f5' : '#3f3f46')} variant="Broken" />
             </Pressable>
 
             {/* Theme Toggle Icon */}
@@ -545,7 +603,7 @@ export default function FreeScreen() {
           </View>
         </View>
 
-        {/* --- SEARCH INPUT BAR SECTION --- */}
+        {/* --- SEARCH INPUT BAR + RECENT SEARCH CHIPS --- */}
         {showSearchBar && (
           <View className="w-full mb-4">
             <View
@@ -561,6 +619,7 @@ export default function FreeScreen() {
                 ref={searchInputRef}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
+                onSubmitEditing={handleSearchSubmit}
                 placeholder={t('deals.search.placeholder', 'Find out if your favorite game is on sale...')}
                 placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
                 style={{ color: isDark ? '#ffffff' : '#1c1c1e' }}
@@ -575,10 +634,26 @@ export default function FreeScreen() {
                 </Pressable>
               )}
             </View>
+
+            <RecentSearchChips
+              items={recentSearches}
+              isDark={isDark}
+              onSelect={(term) => {
+                setSearchQuery(term);
+                addRecentSearch('deals', term).then(setRecentSearches);
+              }}
+              onRemove={(term) =>
+                removeRecentSearch('deals', term).then(setRecentSearches)
+              }
+              onClearAll={() => {
+                clearRecentSearches('deals');
+                setRecentSearches([]);
+              }}
+            />
           </View>
         )}
 
-        {/* --- ENHANCED FILTER BAR WITH LOGOS AND AAA TOGGLE --- */}
+        {/* --- ENHANCED FILTER BAR WITH LOGOS, AAA & STEAM KEY TOGGLES --- */}
         {showFilterBar && (
           <View className="w-full mb-5">
             <ScrollView
@@ -608,6 +683,34 @@ export default function FreeScreen() {
                   className={`text-xs ${isAAA ? 'font-montBlack' : 'font-montBold'}`}
                 >
                   {t('deals.filters.aaa', 'AAA Deals')}
+                </ThemedText>
+              </Pressable>
+
+              {/* Activates on Steam (steamworks=1) Toggle */}
+              <Pressable
+                onPress={() => {
+                  setCurrentPage(1);
+                  setSteamworksOnly(prev => !prev);
+                }}
+                style={{
+                  backgroundColor: steamworksOnly ? '#0ea5e9' : (isDark ? '#27272a' : '#f4f4f5'),
+                  borderWidth: 1,
+                  borderColor: steamworksOnly ? '#0ea5e9' : (isDark ? '#3c3c3a' : '#e4e4e7'),
+                  height: 36,
+                }}
+                className="px-3.5 rounded-full flex-row items-center gap-1.5 shadow-sm"
+              >
+                <Image
+                  source={{ uri: STEAM_ICON_URI }}
+                  style={{ width: 14, height: 14 }}
+                  className="rounded-sm"
+                  resizeMode="contain"
+                />
+                <ThemedText
+                  style={{ color: steamworksOnly ? '#ffffff' : (isDark ? '#38bdf8' : '#0284c7') }}
+                  className={`text-xs ${steamworksOnly ? 'font-montBlack' : 'font-montBold'}`}
+                >
+                  {t('deals.filters.steamKey', 'Steam Key')}
                 </ThemedText>
               </Pressable>
 
@@ -655,9 +758,17 @@ export default function FreeScreen() {
           </View>
         )}
 
+        {isOfflineCache && !isLoading && !hasError && (
+          <OfflineCacheBanner
+            updatedAt={cacheUpdatedAt}
+            onRetry={() => fetchData(selectedPlatform, searchQuery, isAAA, steamworksOnly)}
+            isDark={isDark}
+          />
+        )}
+
         {/* --- CAROUSEL / SKELETON LOADER SECTION --- */}
         {isLoading ? (
-          selectedPlatform === 'all' && !searchQuery && !isAAA && (
+          isDefaultView && (
             <View className="w-full">
               <WorthSummarySkeleton
                 isDark={isDark}
@@ -672,9 +783,8 @@ export default function FreeScreen() {
             </View>
           )
         ) : (
-          !hasError && giveaways.length > 0 && selectedPlatform === 'all' && !searchQuery && !isAAA && (
+          !hasError && giveaways.length > 0 && isDefaultView && (
             <>
-              {/* --- SUMMARY SECTION CONTAINER --- */}
               <View
                 style={[
                   { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
@@ -720,7 +830,13 @@ export default function FreeScreen() {
             <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-sm text-center leading-relaxed mb-6 px-4">
               {t('deals.error.description', "We can't sync up with the servers right now. Make sure your device is online and let's try that again.")}
             </ThemedText>
-            <Button type="primary" loading={isLoading} onPress={() => fetchData(selectedPlatform, searchQuery, isAAA)} className="w-full" text={t('deals.error.retryButton', 'Retry Connection')} />
+            <Button
+              type="primary"
+              loading={isLoading}
+              onPress={() => fetchData(selectedPlatform, searchQuery, isAAA, steamworksOnly)}
+              className="w-full"
+              text={t('deals.error.retryButton', 'Retry Connection')}
+            />
           </View>
         ) : isLoading ? (
           <CardListSkeleton
@@ -754,6 +870,7 @@ export default function FreeScreen() {
               onPress={() => {
                 setSearchQuery('');
                 setIsAAA(false);
+                setSteamworksOnly(false);
                 handlePlatformChange('all');
               }}
               className="w-full"

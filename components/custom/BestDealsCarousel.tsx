@@ -7,7 +7,6 @@ import {
   Platform,
   Animated,
   Text,
-  Linking,
   Modal,
   ScrollView,
   Dimensions,
@@ -15,7 +14,8 @@ import {
   Share,
   ActivityIndicator
 } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
+import { openDealLink } from '@/lib/openDealLink';
+import { useCurrency } from '@/hooks/useCurrency';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import { ThemedText } from '@/components/ThemedText';
@@ -227,6 +227,8 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
 
 export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProps) {
   const { t } = useTranslation();
+  const { formatSecondary } = useCurrency();
+
   const [items, setItems] = useState<FreeGiveaway[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -248,7 +250,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
   const isDark = themeMode === 'dark';
 
   const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
-   const adaptiveBorderColor = isDark
+  const adaptiveBorderColor = isDark
     ? 'rgba(255, 255, 255, 0.08)'
     : 'rgba(0, 0, 0, 0.3)';
   const placeholderBg = isDark ? '#27272a' : '#e4e4e7';
@@ -522,19 +524,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
 
   const handleOpenDealLink = async (customUrl?: string) => {
     const targetUrl = customUrl || selectedItem?.open_giveaway_url;
-    if (!targetUrl) return;
-    try {
-      await WebBrowser.openBrowserAsync(targetUrl, {
-        toolbarColor: isDark ? '#2c2c35' : '#f1f2f6',
-        controlsColor: '#9333ea',
-        secondaryToolbarColor: isDark ? '#1c1c1e' : '#ffffff',
-        enableBarCollapsing: true,
-        showTitle: true,
-      });
-    } catch (error) {
-      console.error('In-app browser layout layer execution failed:', error);
-      Linking.openURL(targetUrl);
-    }
+    await openDealLink(targetUrl, isDark);
   };
 
   const getStoreMeta = (targetRaw?: string): StoreMeta | null => {
@@ -651,11 +641,16 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     ? new Date(extendedData.cheapestPriceEver.date * 1000).toLocaleDateString()
     : null;
 
+  // Approximate local currency conversions (null when USD or FREE)
+  const selLocalSalePrice = formatSecondary(selectedItem?.salePrice);
+  const selLocalLowestPrice = lowestPriceEverVal !== null ? formatSecondary(lowestPriceEverVal) : null;
+
   const renderCardContent = (deal: FreeGiveaway, rankIndex: number) => {
     const storeMeta = getStoreMeta(deal.storeID || deal.platform);
     const storeName = storeMeta?.name ||
       (deal.platform && !/^\d+$/.test(deal.platform) ? deal.platform : t('deals.store', { defaultValue: 'Digital Store' }));
     const storeIcon = storeMeta?.icon || null;
+    const cardLocalPrice = formatSecondary(deal.salePrice);
 
     return (
       <View style={{ width: containerWidth }} className="w-full">
@@ -704,15 +699,22 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
               <ArrowRight size="11" color="#9333ea" variant="Bold" />
             </View>
 
-            <View className="flex-row items-center gap-1.5">
-              {deal.normalPrice && (
-                <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                  ${deal.normalPrice}
+            <View className="items-end">
+              <View className="flex-row items-center gap-1.5">
+                {deal.normalPrice && (
+                  <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                    ${deal.normalPrice}
+                  </Text>
+                )}
+                <ThemedText className="text-[12px] font-montBlack text-emerald-500">
+                  {deal.worth}
+                </ThemedText>
+              </View>
+              {cardLocalPrice && (
+                <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                  {cardLocalPrice}
                 </Text>
               )}
-              <ThemedText className="text-[12px] font-montBlack text-emerald-500">
-                {deal.worth}
-              </ThemedText>
             </View>
           </View>
         </View>
@@ -848,17 +850,24 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                       {t('deals.hot_deal', { defaultValue: 'Hot Game Deal' })}
                     </ThemedText>
 
-                    <View className="flex-row items-center gap-2">
-                      {selectedItem.normalPrice && (
-                        <Text className="text-[11px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                          ${selNormalPriceNum.toFixed(2)}
+                    <View className="items-end">
+                      <View className="flex-row items-center gap-2">
+                        {selectedItem.normalPrice && (
+                          <Text className="text-[11px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                            ${selNormalPriceNum.toFixed(2)}
+                          </Text>
+                        )}
+                        <View className="bg-emerald-500/10 dark:bg-emerald-500/20 px-2 py-0.5 rounded-lg">
+                          <ThemedText className="text-emerald-500 font-montBlack text-xs">
+                            {selectedItem.worth}
+                          </ThemedText>
+                        </View>
+                      </View>
+                      {selLocalSalePrice && (
+                        <Text className="text-[10px] font-mont text-zinc-400 dark:text-zinc-500 mt-0.5">
+                          {selLocalSalePrice}
                         </Text>
                       )}
-                      <View className="bg-emerald-500/10 dark:bg-emerald-500/20 px-2 py-0.5 rounded-lg">
-                        <ThemedText className="text-emerald-500 font-montBlack text-xs">
-                          {selectedItem.worth}
-                        </ThemedText>
-                      </View>
                     </View>
                   </View>
 
@@ -945,9 +954,16 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                             })}
                         </ThemedText>
                       </View>
-                      <ThemedText className="font-montBlack text-sm text-emerald-500">
-                        ${lowestPriceEverVal.toFixed(2)}
-                      </ThemedText>
+                      <View className="items-end">
+                        <ThemedText className="font-montBlack text-sm text-emerald-500">
+                          ${lowestPriceEverVal.toFixed(2)}
+                        </ThemedText>
+                        {selLocalLowestPrice && (
+                          <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                            {selLocalLowestPrice}
+                          </Text>
+                        )}
+                      </View>
                     </View>
                   )}
 
@@ -968,6 +984,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                           const compIcon = compStoreInfo?.icon || null;
                           const compPriceNum = parseFloat(comp.price || '0');
                           const isCheapestStore = compPriceNum <= selSalePriceNum;
+                          const compLocalPrice = formatSecondary(compPriceNum);
 
                           return (
                             <View key={comp.dealID} className="flex-row items-center justify-between py-2.5 px-3 rounded-xl bg-black/10">
@@ -990,9 +1007,16 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                               </View>
 
                               <View className="flex-row items-center gap-3">
-                                <Text className="text-sm font-montBlack text-emerald-500">
-                                  ${compPriceNum.toFixed(2)}
-                                </Text>
+                                <View className="items-end">
+                                  <Text className="text-sm font-montBlack text-emerald-500">
+                                    ${compPriceNum.toFixed(2)}
+                                  </Text>
+                                  {compLocalPrice && (
+                                    <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
+                                      {compLocalPrice}
+                                    </Text>
+                                  )}
+                                </View>
                                 <Pressable
                                   onPress={() => handleOpenDealLink(`https://www.cheapshark.com/redirect?dealID=${comp.dealID}`)}
                                   hitSlop={6}

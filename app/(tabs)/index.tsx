@@ -33,6 +33,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import GiveawayItem from '@/components/custom/GiveawayItem';
 import HighestWorthCarousel from '@/components/custom/HighestWorthCarousel';
 import Button from '@/components/custom/Button';
+import OfflineCacheBanner from '@/components/custom/OfflineCacheBanner';
+import RecentSearchChips from '@/components/custom/RecentSearchChips';
 import { ThemedText } from '@/components/ThemedText';
 
 import { useTranslation } from 'react-i18next';
@@ -41,8 +43,22 @@ import i18nInstanceSource from '@/components/i18n';
 import { API_ENDPOINTS } from '@/constants/api';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { useCustomTheme } from '@/context/ThemeContext';
+import { useFeedPrefs } from '@/hooks/useFeedPrefs';
+import { loadFeedCache, saveFeedCache } from '@/lib/feedCache';
+import {
+  buildGiveawaysUrl,
+  formatGiveawayDefaultLabel,
+  isDlcOrLootItem,
+} from '@/lib/feedPrefs';
+import {
+  loadRecentSearches,
+  addRecentSearch,
+  removeRecentSearch,
+  clearRecentSearches,
+} from '@/lib/recentSearches';
 import { Giveaway } from '@/types';
 
+const GIVEAWAYS_CACHE_KEY = '@frapp_cache_giveaways';
 const LAYOUT_STORAGE_KEY = '@giveaways_layout_variant';
 
 const PLATFORMS = [
@@ -579,19 +595,21 @@ function CardListSkeleton({
 export default function GiveawayScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const searchInputRef = useRef<TextInput>(null);
-
-  // Prevent stale requests from updating the UI.
   const requestIdRef = useRef(0);
-
-  // Abort the previous network request when a new one starts.
   const abortControllerRef = useRef<AbortController | null>(null);
+  const saveSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAppliedDefaultKeyRef = useRef<string | null>(null);
 
   const { t } = useTranslation(undefined, {
     i18n: i18nInstanceSource,
   });
 
+  const { prefs: feedPrefs, loaded: prefsLoaded } = useFeedPrefs();
+
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [isOfflineCache, setIsOfflineCache] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState<number | null>(null);
   const [giveaways, setGiveaways] = useState<Giveaway[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -601,104 +619,118 @@ export default function GiveawayScreen() {
   const [worth, setWorth] = useState(0);
 
   // Filters & Search
-  const [selectedPlatform, setSelectedPlatform] =
-    useState<string>('all');
+  const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
+  const [activeMultiPlatforms, setActiveMultiPlatforms] = useState<string[]>([]);
+  const [defaultsApplied, setDefaultsApplied] = useState(false);
 
-  const [selectedType, setSelectedType] =
-    useState<string>('all');
+  const [selectedType, setSelectedType] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<string>('date');
 
-  const [sortBy, setSortBy] =
-    useState<string>('date');
+  const [showFilterBar, setShowFilterBar] = useState(false);
+  const [showSearchBar, setShowSearchBar] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
-  const [showFilterBar, setShowFilterBar] =
-    useState(false);
-
-  const [showSearchBar, setShowSearchBar] =
-    useState(false);
-
-  const [searchQuery, setSearchQuery] =
-    useState('');
-
-  const [layoutVariant, setLayoutVariant] =
-    useState<'normal' | 'compact'>('compact');
+  const [layoutVariant, setLayoutVariant] = useState<'normal' | 'compact'>('compact');
 
   const backgroundColor = useThemeColor({}, 'background');
-
   const { themeMode, toggleTheme } = useCustomTheme();
 
   const isDark = themeMode === 'dark';
+  const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
+  const adaptiveBorderColor = isDark ? '#3a3a45' : '#e4e4e7';
 
-  const cardBgColor = isDark
-    ? '#2c2c35'
-    : '#f1f2f6';
+  // Sync startup default platforms (also reacts live if edited in Settings)
+  useEffect(() => {
+    if (!prefsLoaded) return;
 
-  const adaptiveBorderColor = isDark
-    ? '#3a3a45'
-    : '#e4e4e7';
+    const defaults = feedPrefs.defaultGiveawayPlatforms;
+    const defaultKey = defaults.join('+');
 
-  /*
-   * Normalize the search query once.
-   *
-   * This avoids repeatedly doing trim() + toLowerCase()
-   * for every giveaway during the filtering pass.
-   */
+    if (lastAppliedDefaultKeyRef.current !== defaultKey) {
+      lastAppliedDefaultKeyRef.current = defaultKey;
+      if (defaults.length === 0) {
+        setSelectedPlatform('all');
+        setActiveMultiPlatforms([]);
+      } else if (defaults.length === 1) {
+        setSelectedPlatform(defaults[0]);
+        setActiveMultiPlatforms([]);
+      } else {
+        setSelectedPlatform('all');
+        setActiveMultiPlatforms(defaults);
+      }
+    }
+
+    setDefaultsApplied(true);
+  }, [prefsLoaded, feedPrefs.defaultGiveawayPlatforms]);
+
+  // Load recent searches once
+  useEffect(() => {
+    loadRecentSearches('giveaways').then(setRecentSearches);
+    return () => {
+      if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    };
+  }, []);
+
+  // Active platform array for API queries
+  const activePlatforms = useMemo(() => {
+    if (activeMultiPlatforms.length > 1) return activeMultiPlatforms;
+    return selectedPlatform !== 'all' ? [selectedPlatform] : [];
+  }, [activeMultiPlatforms, selectedPlatform]);
+
   const normalizedSearchQuery = useMemo(
     () => searchQuery.trim().toLowerCase(),
     [searchQuery]
   );
 
-  /*
-   * Client-side search filtering.
-   */
+  // Client-side "Hide DLCs & Loot" + search filtering
   const filteredGiveaways = useMemo(() => {
-    if (!normalizedSearchQuery) {
-      return giveaways;
+    let list = giveaways;
+
+    if (feedPrefs.hideDlcs && selectedType !== 'loot') {
+      list = list.filter((item) => !isDlcOrLootItem(item));
     }
 
-    return giveaways.filter((item) =>
-      item.title
-        .toLowerCase()
-        .includes(normalizedSearchQuery)
+    if (!normalizedSearchQuery) {
+      return list;
+    }
+
+    return list.filter((item) =>
+      item.title.toLowerCase().includes(normalizedSearchQuery)
     );
-  }, [giveaways, normalizedSearchQuery]);
+  }, [giveaways, feedPrefs.hideDlcs, selectedType, normalizedSearchQuery]);
 
-  const startIndex =
-    (currentPage - 1) * itemsPerPage;
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const endIndex = startIndex + itemsPerPage;
+  const currentPagedGiveaways = filteredGiveaways.slice(startIndex, endIndex);
 
-  const endIndex =
-    startIndex + itemsPerPage;
+  // Save settled search terms into Recent Searches
+  useEffect(() => {
+    if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    const trimmed = searchQuery.trim();
+    if (trimmed.length >= 2) {
+      saveSearchTimerRef.current = setTimeout(() => {
+        addRecentSearch('giveaways', trimmed).then(setRecentSearches);
+      }, 1500);
+    }
 
-  const currentPagedGiveaways =
-    filteredGiveaways.slice(
-      startIndex,
-      endIndex
-    );
+    return () => {
+      if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    };
+  }, [searchQuery]);
 
-  /*
-   * Load the user's preferred card layout once.
-   */
+  // Load saved card layout once
   useEffect(() => {
     let isMounted = true;
 
     const loadSavedLayout = async () => {
       try {
-        const savedLayout =
-          await AsyncStorage.getItem(
-            LAYOUT_STORAGE_KEY
-          );
-
-        if (
-          isMounted &&
-          (savedLayout === 'normal' ||
-            savedLayout === 'compact')
-        ) {
+        const savedLayout = await AsyncStorage.getItem(LAYOUT_STORAGE_KEY);
+        if (isMounted && (savedLayout === 'normal' || savedLayout === 'compact')) {
           setLayoutVariant(savedLayout);
         }
       } catch (error) {
-        console.error(
-          'Failed to load layout variant:',
-          error
-        );
+        console.error('Failed to load layout variant:', error);
       }
     };
 
@@ -709,199 +741,85 @@ export default function GiveawayScreen() {
     };
   }, []);
 
-  /*
-   * Worth estimation is independent from the giveaway list.
-   *
-   * This means a failure from the worth endpoint cannot
-   * accidentally make the entire giveaway screen an error.
-   */
-  const checkWorth = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        const worthResponse = await fetch(
-          API_ENDPOINTS.Worth,
-          { signal }
-        );
-
-        if (!worthResponse.ok) {
-          throw new Error(
-            'Worth endpoint returned an invalid status'
-          );
-        }
-
-        const worthRes =
-          await worthResponse.json();
-
-        setPrices(
-          Number(
-            worthRes?.active_giveaways_number ?? 0
-          )
-        );
-
-        setWorth(
-          Number(
-            worthRes?.worth_estimation_usd ?? 0
-          )
-        );
-      } catch (error: any) {
-        /*
-         * AbortError is expected when filters change
-         * or the screen unmounts, so don't log it.
-         */
-        if (error?.name !== 'AbortError') {
-          console.error(
-            "Couldn't fetch worth estimation:",
-            error
-          );
-        }
+  const checkWorth = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const worthResponse = await fetch(API_ENDPOINTS.Worth, { signal });
+      if (!worthResponse.ok) {
+        throw new Error('Worth endpoint returned an invalid status');
       }
-    },
-    []
-  );
 
-  /*
-   * Main giveaway request.
-   *
-   * Tier 1 improvements:
-   * - cancels the previous request
-   * - prevents stale requests from overwriting newer data
-   * - only requests worth data when it is actually needed
-   * - keeps worth failures separate from giveaway failures
-   */
+      const worthRes = await worthResponse.json();
+      setPrices(Number(worthRes?.active_giveaways_number ?? 0));
+      setWorth(Number(worthRes?.worth_estimation_usd ?? 0));
+    } catch (error: any) {
+      if (error?.name !== 'AbortError') {
+        console.error("Couldn't fetch worth estimation:", error);
+      }
+    }
+  }, []);
+
   const fetchData = useCallback(
     async (
-      platform: string = 'all',
+      platforms: string[] = [],
       type: string = 'all',
       sort: string = 'date'
     ) => {
-      /*
-       * Invalidate the previous request.
-       */
       requestIdRef.current += 1;
+      const requestId = requestIdRef.current;
 
-      const requestId =
-        requestIdRef.current;
-
-      /*
-       * Abort any request still running.
-       */
       abortControllerRef.current?.abort();
-
-      const controller =
-        new AbortController();
-
-      abortControllerRef.current =
-        controller;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       setIsLoading(true);
       setHasError(false);
 
       try {
-        const queryParams: string[] = [];
+        const url = buildGiveawaysUrl(platforms, type, sort);
+        const response = await fetch(url, { signal: controller.signal });
 
-        if (platform !== 'all') {
-          queryParams.push(
-            `platform=${encodeURIComponent(platform)}`
-          );
+        // GamerPower returns 201 with { status: 0 } when a filter combo has zero active giveaways
+        if (response.status === 201) {
+          if (requestId !== requestIdRef.current) return;
+          setGiveaways([]);
+          setIsOfflineCache(false);
+          return;
         }
-
-        if (type !== 'all') {
-          queryParams.push(
-            `type=${encodeURIComponent(type)}`
-          );
-        }
-
-        if (sort !== 'date') {
-          queryParams.push(
-            `sort-by=${encodeURIComponent(sort)}`
-          );
-        }
-
-        const queryString =
-          queryParams.length > 0
-            ? `?${queryParams.join('&')}`
-            : '';
-
-        const url =
-          `${API_ENDPOINTS.Giveaways}${queryString}`;
-
-        const response = await fetch(url, {
-          signal: controller.signal,
-        });
 
         if (!response.ok) {
-          throw new Error(
-            'Server returned invalid status payload'
-          );
+          throw new Error('Server returned invalid status payload');
         }
 
-        const finalData =
-          await response.json();
+        const finalData = await response.json();
+        if (requestId !== requestIdRef.current) return;
 
-        /*
-         * If a newer request started while this one
-         * was running, ignore this result completely.
-         */
-        if (
-          requestId !== requestIdRef.current
-        ) {
-          return;
-        }
+        const list = Array.isArray(finalData) ? finalData : [];
+        setGiveaways(list);
+        setIsOfflineCache(false);
+        setCacheUpdatedAt(Date.now());
 
-        setGiveaways(
-          Array.isArray(finalData)
-            ? finalData
-            : []
-        );
-
-        /*
-         * The worth summary is only rendered when
-         * all filters are at their default values.
-         *
-         * Don't spend a network request on it when
-         * the user is viewing a filtered list.
-         */
-        if (
-          platform === 'all' &&
-          type === 'all'
-        ) {
-          await checkWorth(
-            controller.signal
-          );
+        // Cache the unfiltered feed for offline fallback
+        if (platforms.length === 0 && type === 'all') {
+          saveFeedCache(GIVEAWAYS_CACHE_KEY, list);
+          await checkWorth(controller.signal);
         }
       } catch (error: any) {
-        /*
-         * Ignore intentional request cancellation.
-         */
-        if (
-          error?.name === 'AbortError'
-        ) {
-          return;
+        if (error?.name === 'AbortError') return;
+        if (requestId !== requestIdRef.current) return;
+
+        console.error('Error fetching giveaways:', error);
+
+        const cached = await loadFeedCache<Giveaway>(GIVEAWAYS_CACHE_KEY);
+        if (cached && cached.data.length > 0) {
+          setGiveaways(cached.data);
+          setCacheUpdatedAt(cached.updatedAt);
+          setIsOfflineCache(true);
+          setHasError(false);
+        } else {
+          setHasError(true);
         }
-
-        /*
-         * Ignore stale requests.
-         */
-        if (
-          requestId !== requestIdRef.current
-        ) {
-          return;
-        }
-
-        console.error(
-          'Error fetching giveaways:',
-          error
-        );
-
-        setHasError(true);
       } finally {
-        /*
-         * Only the latest request is allowed
-         * to change the loading state.
-         */
-        if (
-          requestId === requestIdRef.current
-        ) {
+        if (requestId === requestIdRef.current) {
           setIsLoading(false);
         }
       }
@@ -909,36 +827,19 @@ export default function GiveawayScreen() {
     [checkWorth]
   );
 
-  /*
-   * Fetch giveaways whenever server-side filters change.
-   *
-   * The 300ms delay is preserved to prevent rapid
-   * filter taps from producing a burst of requests.
-   */
   useEffect(() => {
+    if (!defaultsApplied) return;
+
     const handler = setTimeout(() => {
       setCurrentPage(1);
-
-      fetchData(
-        selectedPlatform,
-        selectedType,
-        sortBy
-      );
+      fetchData(activePlatforms, selectedType, sortBy);
     }, 300);
 
     return () => {
       clearTimeout(handler);
     };
-  }, [
-    selectedPlatform,
-    selectedType,
-    sortBy,
-    fetchData,
-  ]);
+  }, [defaultsApplied, activePlatforms, selectedType, sortBy, fetchData]);
 
-  /*
-   * Abort network activity when leaving the screen.
-   */
   useEffect(() => {
     return () => {
       requestIdRef.current += 1;
@@ -946,147 +847,72 @@ export default function GiveawayScreen() {
     };
   }, []);
 
-  /*
-   * Keep pagination valid when search results shrink.
-   *
-   * Example:
-   * Page 4 contains results, then the user searches
-   * for a game with only 2 pages. Without this clamp,
-   * the screen could show an empty page.
-   */
   useEffect(() => {
     const totalPages = Math.max(
       1,
-      Math.ceil(
-        filteredGiveaways.length /
-          itemsPerPage
-      )
+      Math.ceil(filteredGiveaways.length / itemsPerPage)
     );
-
-    setCurrentPage((previousPage) =>
-      Math.min(
-        previousPage,
-        totalPages
-      )
-    );
+    setCurrentPage((previousPage) => Math.min(previousPage, totalPages));
   }, [filteredGiveaways.length]);
 
-  /*
-   * Reset pagination whenever the search text changes.
-   */
   useEffect(() => {
     setCurrentPage(1);
   }, [normalizedSearchQuery]);
 
-  const handlePlatformChange = (
-    platformId: string
-  ) => {
+  const handlePlatformChange = (platformId: string) => {
     setCurrentPage(1);
+    setActiveMultiPlatforms([]);
     setSelectedPlatform(platformId);
   };
 
-  const handleTypeChange = (
-    typeId: string
-  ) => {
+  const handleTypeChange = (typeId: string) => {
     setCurrentPage(1);
     setSelectedType(typeId);
   };
 
-  const handleNextPage = () => {
-    /*
-     * Guard against moving beyond the final page.
-     */
-    if (
-      endIndex >=
-      filteredGiveaways.length
-    ) {
-      return;
+  const handleSearchSubmit = () => {
+    if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
+    const trimmed = searchQuery.trim();
+    if (trimmed.length >= 2) {
+      addRecentSearch('giveaways', trimmed).then(setRecentSearches);
     }
+  };
 
-    LayoutAnimation.configureNext(
-      LayoutAnimation.Presets.easeInEaseOut
-    );
-
-    setCurrentPage(
-      (previousPage) =>
-        previousPage + 1
-    );
-
-    scrollRef.current?.scrollTo({
-      y: 0,
-      animated: true,
-    });
+  const handleNextPage = () => {
+    if (endIndex >= filteredGiveaways.length) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setCurrentPage((previousPage) => previousPage + 1);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const handlePrevPage = () => {
-    if (currentPage <= 1) {
-      return;
-    }
-
-    LayoutAnimation.configureNext(
-      LayoutAnimation.Presets.easeInEaseOut
-    );
-
-    setCurrentPage(
-      (previousPage) =>
-        Math.max(
-          previousPage - 1,
-          1
-        )
-    );
-
-    scrollRef.current?.scrollTo({
-      y: 0,
-      animated: true,
-    });
+    if (currentPage <= 1) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setCurrentPage((previousPage) => Math.max(previousPage - 1, 1));
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
-  const handleLayoutVariantToggle =
-    async () => {
-      LayoutAnimation.configureNext(
-        LayoutAnimation.Presets.easeInEaseOut
-      );
+  const handleLayoutVariantToggle = async () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const nextVariant: 'normal' | 'compact' =
+      layoutVariant === 'normal' ? 'compact' : 'normal';
+    setLayoutVariant(nextVariant);
 
-      const nextVariant:
-        | 'normal'
-        | 'compact' =
-        layoutVariant === 'normal'
-          ? 'compact'
-          : 'normal';
-
-      setLayoutVariant(nextVariant);
-
-      try {
-        await AsyncStorage.setItem(
-          LAYOUT_STORAGE_KEY,
-          nextVariant
-        );
-      } catch (error) {
-        console.error(
-          'Failed to save layout variant:',
-          error
-        );
-      }
-    };
+    try {
+      await AsyncStorage.setItem(LAYOUT_STORAGE_KEY, nextVariant);
+    } catch (error) {
+      console.error('Failed to save layout variant:', error);
+    }
+  };
 
   const handleFilterBarToggle = () => {
-    LayoutAnimation.configureNext(
-      LayoutAnimation.Presets.easeInEaseOut
-    );
-
-    setShowFilterBar(
-      (previous) => !previous
-    );
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setShowFilterBar((previous) => !previous);
   };
 
   const handleSearchBarToggle = () => {
-    LayoutAnimation.configureNext(
-      LayoutAnimation.Presets.easeInEaseOut
-    );
-
-    const nextState =
-      !showSearchBar;
-
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const nextState = !showSearchBar;
     setShowSearchBar(nextState);
 
     if (!nextState) {
@@ -1099,7 +925,6 @@ export default function GiveawayScreen() {
   };
 
   const now = new Date();
-
   const day = now.getDate();
   const year = now.getFullYear();
 
@@ -1133,45 +958,41 @@ export default function GiveawayScreen() {
     'December',
   ];
 
-  const currentMonthIndex =
-    now.getMonth();
-
+  const currentMonthIndex = now.getMonth();
   const localizedMonth = t(
     `months.${monthKeys[currentMonthIndex]}`,
     monthDefaults[currentMonthIndex]
   );
 
+  const isDefaultView =
+    activePlatforms.length === 0 &&
+    selectedType === 'all' &&
+    !searchQuery;
+
+  const hasActiveFilter =
+    showFilterBar ||
+    selectedType !== 'all' ||
+    activePlatforms.length > 0;
+
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor,
-      }}
-    >
+    <View style={{ flex: 1, backgroundColor }}>
       <ScrollView
         ref={scrollRef}
         className="flex-1 px-4 pt-10"
         style={{ backgroundColor }}
-        contentContainerStyle={{
-          paddingBottom: 40,
-        }}
+        contentContainerStyle={{ paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
       >
         {/* --- BRAND HEADER ROW --- */}
         <View className="flex-row items-center justify-between w-full mb-4">
           <Pressable className="flex-row items-center gap-2 flex-1 pr-2 active:opacity-90">
             <View
-              style={{
-                backgroundColor: '#9333ea',
-              }}
+              style={{ backgroundColor: '#9333ea' }}
               className="w-9 h-9 rounded-xl overflow-hidden items-center justify-center shadow-sm shrink-0"
             >
               <Image
                 source={require('../../assets/images/FRAPP_ICON1.png')}
-                style={{
-                  width: '100%',
-                  height: '100%',
-                }}
+                style={{ width: '100%', height: '100%' }}
                 contentFit="cover"
               />
             </View>
@@ -1180,25 +1001,19 @@ export default function GiveawayScreen() {
               numberOfLines={1}
               className="text-lg font-montBlack tracking-tight flex-shrink"
             >
-              {t(
-                'giveaways.title',
-                'Giveaways.'
-              )}
+              {t('giveaways.title', 'Giveaways.')}
             </ThemedText>
           </Pressable>
 
           <View className="flex-row items-center gap-2">
             <Pressable
-              onPress={
-                handleSearchBarToggle
-              }
+              onPress={handleSearchBarToggle}
               style={{
-                backgroundColor:
-                  showSearchBar
-                    ? '#9333ea'
-                    : isDark
-                      ? '#27272a'
-                      : '#f4f4f5',
+                backgroundColor: showSearchBar
+                  ? '#9333ea'
+                  : isDark
+                    ? '#27272a'
+                    : '#f4f4f5',
               }}
               className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
             >
@@ -1216,54 +1031,32 @@ export default function GiveawayScreen() {
             </Pressable>
 
             <Pressable
-              onPress={
-                handleLayoutVariantToggle
-              }
-              style={{
-                backgroundColor: isDark
-                  ? '#27272a'
-                  : '#f4f4f5',
-              }}
+              onPress={handleLayoutVariantToggle}
+              style={{ backgroundColor: isDark ? '#27272a' : '#f4f4f5' }}
               className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
             >
-              {layoutVariant ===
-              'normal' ? (
-                <Element3
-                  size="18"
-                  color="#9333ea"
-                  variant="Broken"
-                />
+              {layoutVariant === 'normal' ? (
+                <Element3 size="18" color="#9333ea" variant="Broken" />
               ) : (
-                <RowVertical
-                  size="18"
-                  color="#9333ea"
-                  variant="Broken"
-                />
+                <RowVertical size="18" color="#9333ea" variant="Broken" />
               )}
             </Pressable>
 
             <Pressable
-              onPress={
-                handleFilterBarToggle
-              }
+              onPress={handleFilterBarToggle}
               style={{
-                backgroundColor:
-                  showFilterBar ||
-                  selectedType !==
-                    'all'
-                    ? '#9333ea'
-                    : isDark
-                      ? '#27272a'
-                      : '#f4f4f5',
+                backgroundColor: hasActiveFilter
+                  ? '#9333ea'
+                  : isDark
+                    ? '#27272a'
+                    : '#f4f4f5',
               }}
               className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
             >
               <Filter
                 size="18"
                 color={
-                  showFilterBar ||
-                  selectedType !==
-                    'all'
+                  hasActiveFilter
                     ? '#ffffff'
                     : isDark
                       ? '#f4f4f5'
@@ -1275,99 +1068,97 @@ export default function GiveawayScreen() {
 
             <Pressable
               onPress={toggleTheme}
-              style={{
-                backgroundColor: isDark
-                  ? '#27272a'
-                  : '#f4f4f5',
-              }}
+              style={{ backgroundColor: isDark ? '#27272a' : '#f4f4f5' }}
               className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
             >
               {isDark ? (
-                <Sun1
-                  size="18"
-                  color="#f4f4f5"
-                  variant="Broken"
-                />
+                <Sun1 size="18" color="#f4f4f5" variant="Broken" />
               ) : (
-                <Moon
-                  size="18"
-                  color="#3f3f46"
-                  variant="Broken"
-                />
+                <Moon size="18" color="#3f3f46" variant="Broken" />
               )}
             </Pressable>
           </View>
         </View>
 
-        {/* --- SEARCH INPUT BAR --- */}
+        {/* --- SEARCH INPUT BAR + RECENT SEARCH CHIPS --- */}
         {showSearchBar && (
           <View className="w-full mb-4">
             <View
               style={{
-                backgroundColor:
-                  cardBgColor,
+                backgroundColor: cardBgColor,
                 borderWidth: 1,
-                borderColor:
-                  adaptiveBorderColor,
+                borderColor: adaptiveBorderColor,
               }}
               className="flex-row items-center px-3.5 h-12 rounded-2xl shadow-sm"
             >
               <SearchNormal
                 size="18"
-                color={
-                  isDark
-                    ? '#a3a3b5'
-                    : '#71717a'
-                }
+                color={isDark ? '#a3a3b5' : '#71717a'}
                 variant="Broken"
               />
 
               <TextInput
                 ref={searchInputRef}
                 value={searchQuery}
-                onChangeText={
-                  setSearchQuery
-                }
+                onChangeText={setSearchQuery}
+                onSubmitEditing={handleSearchSubmit}
                 placeholder={t(
                   'giveaways.search.placeholder',
                   'Search active giveaways...'
                 )}
-                placeholderTextColor={
-                  isDark
-                    ? '#71717a'
-                    : '#a1a1aa'
-                }
-                style={{
-                  color: isDark
-                    ? '#ffffff'
-                    : '#1c1c1e',
-                }}
+                placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                style={{ color: isDark ? '#ffffff' : '#1c1c1e' }}
                 className="flex-1 ml-2.5 mr-1 font-mont text-sm h-full"
                 returnKeyType="search"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
 
-              {searchQuery.length >
-                0 && (
+              {searchQuery.length > 0 && (
                 <Pressable
-                  onPress={() =>
-                    setSearchQuery('')
-                  }
+                  onPress={() => setSearchQuery('')}
                   className="p-1 active:opacity-60"
                 >
                   <CloseCircle
                     size="18"
-                    color={
-                      isDark
-                        ? '#a3a3b5'
-                        : '#71717a'
-                    }
+                    color={isDark ? '#a3a3b5' : '#71717a'}
                     variant="Bold"
                   />
                 </Pressable>
               )}
             </View>
+
+            <RecentSearchChips
+              items={recentSearches}
+              isDark={isDark}
+              onSelect={(term) => {
+                setSearchQuery(term);
+                addRecentSearch('giveaways', term).then(setRecentSearches);
+              }}
+              onRemove={(term) =>
+                removeRecentSearch('giveaways', term).then(setRecentSearches)
+              }
+              onClearAll={() => {
+                clearRecentSearches('giveaways');
+                setRecentSearches([]);
+              }}
+            />
+          </View>
+        )}
+
+        {/* --- ACTIVE MULTI-PLATFORM STARTUP FILTER BADGE --- */}
+        {activeMultiPlatforms.length > 1 && (
+          <View className="flex-row items-center justify-between mb-3 px-3 py-2 rounded-xl bg-purple-600/15 border border-purple-500/30">
+            <ThemedText className="text-[11px] font-montBold text-purple-400 flex-1 pr-2">
+              Startup Filter: {formatGiveawayDefaultLabel(activeMultiPlatforms)}
+            </ThemedText>
+            <Pressable
+              onPress={() => handlePlatformChange('all')}
+              hitSlop={8}
+              className="active:opacity-60"
+            >
+              <CloseCircle size="16" color="#a855f7" variant="Bold" />
+            </Pressable>
           </View>
         )}
 
@@ -1376,9 +1167,7 @@ export default function GiveawayScreen() {
           <View className="w-full mb-5 space-y-2">
             <ScrollView
               horizontal
-              showsHorizontalScrollIndicator={
-                false
-              }
+              showsHorizontalScrollIndicator={false}
               className="-mx-4 py-1"
               style={{ height: 44 }}
               contentContainerStyle={{
@@ -1387,42 +1176,106 @@ export default function GiveawayScreen() {
                 paddingHorizontal: 16,
               }}
             >
-              {GIVEAWAY_TYPES.map(
-                (type) => {
-                  const isSelected =
-                    selectedType ===
-                    type.id;
+              {GIVEAWAY_TYPES.map((type) => {
+                const isSelected = selectedType === type.id;
+                const IconComponent = type.icon;
 
-                  const IconComponent =
-                    type.icon;
-
-                  return (
-                    <Pressable
-                      key={type.id}
-                      onPress={() =>
-                        handleTypeChange(
-                          type.id
-                        )
+                return (
+                  <Pressable
+                    key={type.id}
+                    onPress={() => handleTypeChange(type.id)}
+                    style={{
+                      backgroundColor: isSelected
+                        ? '#22c55e'
+                        : isDark
+                          ? '#27272a'
+                          : '#f4f4f5',
+                      borderWidth: 1,
+                      borderColor: isSelected
+                        ? '#22c55e'
+                        : isDark
+                          ? '#3c3c3a'
+                          : '#e4e4e7',
+                      height: 34,
+                    }}
+                    className="px-3 rounded-full flex-row items-center gap-1.5 shadow-sm"
+                  >
+                    <IconComponent
+                      size="13"
+                      color={
+                        isSelected
+                          ? '#ffffff'
+                          : isDark
+                            ? '#a3a3b5'
+                            : '#71717a'
                       }
+                      variant="Bold"
+                    />
+
+                    <ThemedText
                       style={{
-                        backgroundColor:
-                          isSelected
-                            ? '#22c55e'
-                            : isDark
-                              ? '#27272a'
-                              : '#f4f4f5',
-                        borderWidth: 1,
-                        borderColor:
-                          isSelected
-                            ? '#22c55e'
-                            : isDark
-                              ? '#3c3c3a'
-                              : '#e4e4e7',
-                        height: 34,
+                        color: isSelected
+                          ? '#ffffff'
+                          : isDark
+                            ? '#a3a3b5'
+                            : '#71717a',
                       }}
-                      className="px-3 rounded-full flex-row items-center gap-1.5 shadow-sm"
+                      className={`text-xs ${
+                        isSelected ? 'font-montBlack' : 'font-montBold'
+                      }`}
                     >
-                      <IconComponent
+                      {t(type.labelKey, type.labelDefault)}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="-mx-4 py-1"
+              style={{ height: 44 }}
+              contentContainerStyle={{
+                alignItems: 'center',
+                gap: 8,
+                paddingHorizontal: 16,
+              }}
+            >
+              {PLATFORMS.map((platform) => {
+                const isSelected =
+                  activeMultiPlatforms.length > 1
+                    ? activeMultiPlatforms.includes(platform.id)
+                    : selectedPlatform === platform.id;
+
+                return (
+                  <Pressable
+                    key={platform.id}
+                    onPress={() => handlePlatformChange(platform.id)}
+                    style={{
+                      backgroundColor: isSelected
+                        ? '#9333ea'
+                        : isDark
+                          ? '#27272a'
+                          : '#f4f4f5',
+                      borderWidth: 1,
+                      borderColor: isSelected
+                        ? '#9333ea'
+                        : isDark
+                          ? '#3c3c3a'
+                          : '#e4e4e7',
+                      height: 34,
+                    }}
+                    className="px-3.5 rounded-full flex-row items-center gap-1.5 shadow-sm"
+                  >
+                    {platform.iconUri ? (
+                      <Image
+                        source={{ uri: platform.iconUri }}
+                        style={{ width: 14, height: 14 }}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <Shop
                         size="13"
                         color={
                           isSelected
@@ -1433,207 +1286,86 @@ export default function GiveawayScreen() {
                         }
                         variant="Bold"
                       />
+                    )}
 
-                      <ThemedText
-                        style={{
-                          color:
-                            isSelected
-                              ? '#ffffff'
-                              : isDark
-                                ? '#a3a3b5'
-                                : '#71717a',
-                        }}
-                        className={`text-xs ${
-                          isSelected
-                            ? 'font-montBlack'
-                            : 'font-montBold'
-                        }`}
-                      >
-                        {t(
-                          type.labelKey,
-                          type.labelDefault
-                        )}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                }
-              )}
-            </ScrollView>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={
-                false
-              }
-              className="-mx-4 py-1"
-              style={{ height: 44 }}
-              contentContainerStyle={{
-                alignItems: 'center',
-                gap: 8,
-                paddingHorizontal: 16,
-              }}
-            >
-              {PLATFORMS.map(
-                (platform) => {
-                  const isSelected =
-                    selectedPlatform ===
-                    platform.id;
-
-                  return (
-                    <Pressable
-                      key={platform.id}
-                      onPress={() =>
-                        handlePlatformChange(
-                          platform.id
-                        )
-                      }
+                    <ThemedText
                       style={{
-                        backgroundColor:
-                          isSelected
-                            ? '#9333ea'
-                            : isDark
-                              ? '#27272a'
-                              : '#f4f4f5',
-                        borderWidth: 1,
-                        borderColor:
-                          isSelected
-                            ? '#9333ea'
-                            : isDark
-                              ? '#3c3c3a'
-                              : '#e4e4e7',
-                        height: 34,
+                        color: isSelected
+                          ? '#ffffff'
+                          : isDark
+                            ? '#a3a3b5'
+                            : '#71717a',
                       }}
-                      className="px-3.5 rounded-full flex-row items-center gap-1.5 shadow-sm"
+                      className={`text-xs ${
+                        isSelected ? 'font-montBlack' : 'font-montBold'
+                      }`}
                     >
-                      {platform.iconUri ? (
-                        <Image
-                          source={{
-                            uri: platform.iconUri,
-                          }}
-                          style={{
-                            width: 14,
-                            height: 14,
-                          }}
-                          contentFit="contain"
-                        />
-                      ) : (
-                        <Shop
-                          size="13"
-                          color={
-                            isSelected
-                              ? '#ffffff'
-                              : isDark
-                                ? '#a3a3b5'
-                                : '#71717a'
-                          }
-                          variant="Bold"
-                        />
-                      )}
-
-                      <ThemedText
-                        style={{
-                          color:
-                            isSelected
-                              ? '#ffffff'
-                              : isDark
-                                ? '#a3a3b5'
-                                : '#71717a',
-                        }}
-                        className={`text-xs ${
-                          isSelected
-                            ? 'font-montBlack'
-                            : 'font-montBold'
-                        }`}
-                      >
-                        {t(
-                          platform.labelKey,
-                          platform.labelDefault
-                        )}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                }
-              )}
+                      {t(platform.labelKey, platform.labelDefault)}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
             </ScrollView>
           </View>
         )}
 
+        {isOfflineCache && !isLoading && !hasError && (
+          <OfflineCacheBanner
+            updatedAt={cacheUpdatedAt}
+            onRetry={() => fetchData(activePlatforms, selectedType, sortBy)}
+            isDark={isDark}
+          />
+        )}
+
         {/* --- CAROUSEL OR SKELETON LOADER SECTION --- */}
         {isLoading ? (
-          selectedPlatform ===
-            'all' &&
-          selectedType === 'all' &&
-          !searchQuery && (
+          isDefaultView && (
             <View className="w-full">
               <WorthSummarySkeleton
                 isDark={isDark}
-                cardBgColor={
-                  cardBgColor
-                }
-                adaptiveBorderColor={
-                  adaptiveBorderColor
-                }
+                cardBgColor={cardBgColor}
+                adaptiveBorderColor={adaptiveBorderColor}
               />
 
               <CarouselSkeleton
                 isDark={isDark}
-                cardBgColor={
-                  cardBgColor
-                }
-                adaptiveBorderColor={
-                  adaptiveBorderColor
-                }
+                cardBgColor={cardBgColor}
+                adaptiveBorderColor={adaptiveBorderColor}
               />
             </View>
           )
         ) : (
           !hasError &&
-          giveaways.length > 0 &&
-          selectedPlatform === 'all' &&
-          selectedType === 'all' &&
-          !searchQuery && (
+          filteredGiveaways.length > 0 &&
+          isDefaultView && (
             <>
               <View
                 style={[
                   {
-                    backgroundColor:
-                      cardBgColor,
+                    backgroundColor: cardBgColor,
                     borderWidth: 1,
-                    borderColor:
-                      adaptiveBorderColor,
+                    borderColor: adaptiveBorderColor,
                   },
                   Platform.select({
                     ios: {
-                      shadowColor:
-                        '#000000',
-                      shadowOffset: {
-                        width: 0,
-                        height: 2,
-                      },
-                      shadowOpacity:
-                        0.06,
+                      shadowColor: '#000000',
+                      shadowOffset: { width: 0, height: 2 },
+                      shadowOpacity: 0.06,
                       shadowRadius: 8,
                     },
-                    android: {
-                      elevation: 2,
-                    },
+                    android: { elevation: 2 },
                   }),
                 ]}
                 className="rounded-2xl p-4 mb-5"
               >
                 <ThemedText className="font-mont text-xs leading-relaxed opacity-90">
-                  {t(
-                    'giveaways.summary.prefix',
-                    'We found '
-                  )}
+                  {t('giveaways.summary.prefix', 'We found ')}
 
                   <ThemedText
-                    style={{
-                      color: '#22c55e',
-                    }}
+                    style={{ color: '#22c55e' }}
                     className="font-montBlack"
                   >
-                    {prices}
+                    {feedPrefs.hideDlcs ? filteredGiveaways.length : prices}
                   </ThemedText>
 
                   {t(
@@ -1642,13 +1374,10 @@ export default function GiveawayScreen() {
                   )}
 
                   <ThemedText
-                    style={{
-                      color: '#a855f7',
-                    }}
+                    style={{ color: '#a855f7' }}
                     className="font-montBlack"
                   >
-                    {day} {localizedMonth}{' '}
-                    {year}
+                    {day} {localizedMonth} {year}
                   </ThemedText>
 
                   {t(
@@ -1657,9 +1386,7 @@ export default function GiveawayScreen() {
                   )}
 
                   <ThemedText
-                    style={{
-                      color: '#22c55e',
-                    }}
+                    style={{ color: '#22c55e' }}
                     className="font-montBlack"
                   >
                     ${worth}
@@ -1682,44 +1409,28 @@ export default function GiveawayScreen() {
           <View
             style={[
               {
-                backgroundColor:
-                  cardBgColor,
+                backgroundColor: cardBgColor,
                 borderWidth: 1,
-                borderColor:
-                  adaptiveBorderColor,
+                borderColor: adaptiveBorderColor,
               },
               Platform.select({
                 ios: {
-                  shadowColor:
-                    '#000000',
-                  shadowOffset: {
-                    width: 0,
-                    height: 6,
-                  },
-                  shadowOpacity:
-                    isDark ? 0.3 : 0.08,
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 6 },
+                  shadowOpacity: isDark ? 0.3 : 0.08,
                   shadowRadius: 12,
                 },
-                android: {
-                  elevation: 4,
-                },
+                android: { elevation: 4 },
               }),
             ]}
             className="rounded-3xl p-6 items-center justify-center my-6"
           >
             <View className="w-16 h-16 rounded-2xl bg-purple-600/10 dark:bg-purple-500/10 items-center justify-center mb-4">
-              <WifiSquare
-                size="36"
-                color="#9333ea"
-                variant="Broken"
-              />
+              <WifiSquare size="36" color="#9333ea" variant="Broken" />
             </View>
 
             <ThemedText className="font-montBlack text-lg text-center mb-2 tracking-tight">
-              {t(
-                'giveaways.error.title',
-                'Connection Disrupted'
-              )}
+              {t('giveaways.error.title', 'Connection Disrupted')}
             </ThemedText>
 
             <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-sm text-center leading-relaxed mb-6 px-4">
@@ -1732,72 +1443,44 @@ export default function GiveawayScreen() {
             <Button
               type="primary"
               loading={isLoading}
-              onPress={() =>
-                fetchData(
-                  selectedPlatform,
-                  selectedType,
-                  sortBy
-                )
-              }
+              onPress={() => fetchData(activePlatforms, selectedType, sortBy)}
               className="w-full"
-              text={t(
-                'giveaways.error.retryButton',
-                'Retry Connection'
-              )}
+              text={t('giveaways.error.retryButton', 'Retry Connection')}
             />
           </View>
         ) : isLoading ? (
           <CardListSkeleton
             variant={layoutVariant}
             cardBgColor={cardBgColor}
-            adaptiveBorderColor={
-              adaptiveBorderColor
-            }
+            adaptiveBorderColor={adaptiveBorderColor}
             isDark={isDark}
           />
-        ) : filteredGiveaways.length ===
-          0 ? (
+        ) : filteredGiveaways.length === 0 ? (
           <View
             style={[
               {
-                backgroundColor:
-                  cardBgColor,
+                backgroundColor: cardBgColor,
                 borderWidth: 1,
-                borderColor:
-                  adaptiveBorderColor,
+                borderColor: adaptiveBorderColor,
               },
               Platform.select({
                 ios: {
-                  shadowColor:
-                    '#000000',
-                  shadowOffset: {
-                    width: 0,
-                    height: 6,
-                  },
-                  shadowOpacity:
-                    isDark ? 0.3 : 0.08,
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 6 },
+                  shadowOpacity: isDark ? 0.3 : 0.08,
                   shadowRadius: 12,
                 },
-                android: {
-                  elevation: 4,
-                },
+                android: { elevation: 4 },
               }),
             ]}
             className="rounded-3xl p-6 items-center justify-center my-6"
           >
             <View className="w-16 h-16 rounded-2xl bg-purple-600/10 dark:bg-purple-500/10 items-center justify-center mb-4">
-              <Element3
-                size="36"
-                color="#9333ea"
-                variant="Broken"
-              />
+              <Element3 size="36" color="#9333ea" variant="Broken" />
             </View>
 
             <ThemedText className="font-montBlack text-lg text-center mb-2 tracking-tight">
-              {t(
-                'giveaways.empty.title',
-                'No Giveaways Found'
-              )}
+              {t('giveaways.empty.title', 'No Giveaways Found')}
             </ThemedText>
 
             <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-sm text-center leading-relaxed mb-6 px-4">
@@ -1814,50 +1497,34 @@ export default function GiveawayScreen() {
               onPress={() => {
                 setSearchQuery('');
                 setSelectedType('all');
-                handlePlatformChange(
-                  'all'
-                );
+                handlePlatformChange('all');
               }}
               className="w-full"
-              text={t(
-                'giveaways.empty.viewAllButton',
-                'Reset Filters'
-              )}
+              text={t('giveaways.empty.viewAllButton', 'Reset Filters')}
             />
           </View>
         ) : (
           <View className="w-full">
-            {currentPagedGiveaways.map(
-              (giveaway) => (
-                <GiveawayItem
-                  key={giveaway.id}
-                  giveaway={giveaway}
-                  variant={
-                    layoutVariant
-                  }
-                />
-              )
-            )}
+            {currentPagedGiveaways.map((giveaway) => (
+              <GiveawayItem
+                key={giveaway.id}
+                giveaway={giveaway}
+                variant={layoutVariant}
+              />
+            ))}
           </View>
         )}
 
         {/* --- BALANCED PAGINATION FOOTER TOOLBAR --- */}
         {!isLoading &&
           !hasError &&
-          filteredGiveaways.length >
-            itemsPerPage && (
+          filteredGiveaways.length > itemsPerPage && (
             <View className="mt-4 w-full mb-24">
               {currentPage === 1 ? (
-                endIndex <
-                  filteredGiveaways.length && (
+                endIndex < filteredGiveaways.length && (
                   <PaginationButton
-                    text={t(
-                      'giveaways.pagination.next',
-                      'Next Page'
-                    )}
-                    onPress={
-                      handleNextPage
-                    }
+                    text={t('giveaways.pagination.next', 'Next Page')}
+                    onPress={handleNextPage}
                     isDark={isDark}
                   />
                 )
@@ -1865,28 +1532,17 @@ export default function GiveawayScreen() {
                 <View className="flex-row items-center gap-3 w-full">
                   <View className="flex-1">
                     <PaginationButton
-                      text={t(
-                        'giveaways.pagination.previous',
-                        'Previous'
-                      )}
-                      onPress={
-                        handlePrevPage
-                      }
+                      text={t('giveaways.pagination.previous', 'Previous')}
+                      onPress={handlePrevPage}
                       isDark={isDark}
                     />
                   </View>
 
-                  {endIndex <
-                    filteredGiveaways.length && (
+                  {endIndex < filteredGiveaways.length && (
                     <View className="flex-1">
                       <PaginationButton
-                        text={t(
-                          'giveaways.pagination.next',
-                          'Next Page'
-                        )}
-                        onPress={
-                          handleNextPage
-                        }
+                        text={t('giveaways.pagination.next', 'Next Page')}
+                        onPress={handleNextPage}
                         isDark={isDark}
                       />
                     </View>
@@ -1899,4 +1555,3 @@ export default function GiveawayScreen() {
     </View>
   );
 }
-
