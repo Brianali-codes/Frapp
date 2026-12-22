@@ -1,126 +1,106 @@
-import { Tabs, usePathname, router } from 'expo-router';
+import { cn } from '@/lib/utils';
 import React from 'react';
-import { Platform, View, Dimensions, TouchableOpacity } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  PressableProps,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+  Platform,
+} from 'react-native';
+import { ThemedText } from '../ThemedText';
+import { useThemeColor } from '@/hooks/useThemeColor';
 import { useCustomTheme } from '@/context/ThemeContext';
-import { ThemedText } from '@/components/ThemedText';
-import { ChatAssistantModal } from '@/components/ChatAssistantModal';
-import DollarCircle from 'iconsax-react-nativejs/dist/cjs/DollarCircle';
-import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
-import HeartCircle from 'iconsax-react-nativejs/dist/cjs/HeartCircle';
-import Setting from 'iconsax-react-nativejs/dist/cjs/Setting';
 
-const TABS = [
-  { name: 'index', href: '/', title: 'Get', icon: Gift },
-  { name: 'deals', href: '/deals', title: 'Deals', icon: DollarCircle },
-  { name: 'saved', href: '/saved', title: 'Saved', icon: HeartCircle },
-  { name: 'settings', href: '/settings', title: 'Set', icon: Setting },
-];
+interface ButtonProps extends PressableProps {
+  text?: string;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+  loading?: boolean;
+  type?: 'primary' | 'destructive' | 'outline' | 'muted' | 'dark';
+}
 
-function FloatingTabBar() {
+export default function Button(props: ButtonProps) {
+  const {
+    loading = false,
+    disabled = false,
+    type = 'primary',
+    text = '',
+    children,
+    style = {},
+    textStyle,
+    className,
+    onPress = () => {},
+    ...rest
+  } = props;
+
+  const textColor = useThemeColor({}, 'text');
   const { themeMode, amoledEnabled, accent } = useCustomTheme();
-  const pathname = usePathname();
 
   const isDark = themeMode === 'dark';
 
-  const glassBgColor = isDark
-    ? amoledEnabled
-      ? 'rgba(17, 17, 20, 0.96)'
-      : 'rgba(44, 44, 53, 0.95)'
-    : 'rgba(241, 242, 246, 0.95)';
-  const glassBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-  const activeCapsuleColor = accent.primary;
-  const inactiveTintColor = isDark ? '#a1a1aa' : '#71717a';
-
-  const screenWidth = Dimensions.get('window').width;
-  const TAB_BAR_WIDTH = 280;
+  const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
+  const shadowColor = isDark ? '#000000' : accent.tintBg;
 
   return (
-    <View
-      style={[
-        {
-          position: 'absolute',
-          bottom: Platform.OS === 'ios' ? 30 : 20,
-          width: TAB_BAR_WIDTH,
-          left: (screenWidth - TAB_BAR_WIDTH) / 2,
-          height: 56,
-          borderRadius: 9999,
-          backgroundColor: glassBgColor,
-          borderWidth: 1.5,
-          borderColor: glassBorderColor,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-around',
-          overflow: 'hidden',
+    <Pressable
+      onPress={onPress}
+      disabled={loading || disabled}
+      className={cn(
+        'rounded-full justify-center items-center h-[48px] px-6 flex-row gap-2.5',
+        type === 'destructive' ? 'bg-red-500 dark:bg-red-600' : null,
+        type === 'muted' || type === 'dark' ? 'border' : null,
+        type === 'outline' ? 'bg-transparent border-2' : null,
+        disabled || loading ? 'opacity-50' : null,
+        className
+      )}
+      style={({ pressed }) => [
+        type === 'primary' && { backgroundColor: accent.primary },
+        (type === 'muted' || type === 'dark') && {
+          backgroundColor: cardBgColor,
+          borderColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)',
         },
-        Platform.select({
-          ios: {
-            backdropFilter: 'blur(20px)',
-            shadowColor: '#000000',
-            shadowOffset: { width: 0, height: 10 },
-            shadowOpacity: isDark ? 0.40 : 0.15,
-            shadowRadius: 20,
-          },
-          android: {
-            elevation: 8,
-          },
-        }),
+        type === 'outline' && { borderColor: textColor },
+        !disabled &&
+          !loading &&
+          Platform.select({
+            ios: {
+              transform: [{ scale: pressed ? 0.96 : 1 }],
+              shadowColor: type === 'primary' ? shadowColor : '#000000',
+              shadowOffset: { width: 0, height: pressed ? 1 : 4 },
+              shadowOpacity: isDark ? 0.25 : 0.08,
+              shadowRadius: pressed ? 3 : 8,
+            },
+            android: {
+              transform: [{ scale: pressed ? 0.96 : 1 }],
+              elevation: pressed ? 1 : 3,
+            },
+          }),
+        style as ViewStyle,
       ]}
+      {...rest}
     >
-      {TABS.map((tab) => {
-        const focused = pathname === tab.href || (tab.href === '/' && pathname === '/');
-        const color = focused ? '#ffffff' : inactiveTintColor;
-
-        return (
-          <TouchableOpacity
-            key={tab.name}
-            activeOpacity={0.8}
-            onPress={() => router.push(tab.href as any)}
-            style={{
-              paddingHorizontal: focused ? 14 : 0,
-              paddingVertical: 8,
-              borderRadius: 100,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 3,
-              backgroundColor: focused ? activeCapsuleColor : 'transparent',
-              minWidth: focused ? 75 : 40,
-            }}
-          >
-            <tab.icon variant={focused ? 'Bold' : 'Broken'} color={color} size={22} />
-            {focused && (
-              <ThemedText
-                style={{ color: '#ffffff' }}
-                className="font-montBlack text-xs tracking-tight"
-                numberOfLines={1}
-              >
-                {tab.title}
-              </ThemedText>
-            )}
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
-}
-
-export default function TabLayout() {
-  return (
-    <View style={{ flex: 1 }}>
-      <Tabs
-        tabBar={() => <FloatingTabBar />}
-        screenOptions={{
-          headerShown: false,
-        }}
-      >
-        <Tabs.Screen name="index" />
-        <Tabs.Screen name="deals" />
-        <Tabs.Screen name="report" />
-        <Tabs.Screen name="saved" options={{ href: null }} />
-        <Tabs.Screen name="settings" options={{ href: null }} />
-      </Tabs>
-
-      <ChatAssistantModal />
-    </View>
+      {loading ? (
+        <ActivityIndicator
+          size="small"
+          color={type === 'primary' || type === 'destructive' ? '#ffffff' : textColor}
+        />
+      ) : text ? (
+        <ThemedText
+          className={cn(
+            'font-montBlack text-sm tracking-tight',
+            type === 'primary' || type === 'destructive' ? 'text-white' : null,
+            type === 'dark' ? 'text-zinc-900 dark:text-zinc-100' : null,
+            type === 'muted' ? 'text-zinc-500 dark:text-zinc-400' : null
+          )}
+          style={[textStyle, type === 'outline' && { color: textColor }]}
+        >
+          {text}
+        </ThemedText>
+      ) : (
+        children
+      )}
+    </Pressable>
   );
 }

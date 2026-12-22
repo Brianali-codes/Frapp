@@ -20,6 +20,7 @@ import { ThemedText } from '@/components/ThemedText';
 import { ThemedView } from '@/components/ThemedView';
 import { FreeGiveaway } from '@/types';
 import { useCustomTheme } from '@/context/ThemeContext';
+import { useCurrency } from '@/hooks/useCurrency';
 import { useTranslation } from 'react-i18next';
 import ArrowCircleRight from 'iconsax-react-nativejs/dist/cjs/ArrowCircleRight';
 import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
@@ -37,6 +38,19 @@ import QuickContextMenu from '@/components/custom/QuickContextMenu';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
+export type GiveawayCardVariant = 'poster' | 'normal' | 'compact' | 'minimal';
+
+// Smooth zero-dependency exponential vignette stops for Poster cards
+const POSTER_SCRIM_STOPS: { height: `${number}%`; opacity: number }[] = [
+  { height: '72%', opacity: 0.05 },
+  { height: '62%', opacity: 0.1 },
+  { height: '52%', opacity: 0.16 },
+  { height: '42%', opacity: 0.24 },
+  { height: '32%', opacity: 0.34 },
+  { height: '22%', opacity: 0.48 },
+  { height: '13%', opacity: 0.62 },
+];
+
 // Sparkle Burst Particle Constants
 const SPARKLE_COUNT = 6;
 const SPARKLE_PARTICLES = Array.from({ length: SPARKLE_COUNT }).map((_, i) => {
@@ -49,28 +63,28 @@ const SPARKLE_PARTICLES = Array.from({ length: SPARKLE_COUNT }).map((_, i) => {
 
 // GamerPower Native Platform Icon Dictionary
 const GAMERPOWER_PLATFORMS_MAP: Record<string, { name: string; icon: string }> = {
-  'steam': { name: 'Steam', icon: 'https://www.svgrepo.com/show/452107/steam.svg' },
+  steam: { name: 'Steam', icon: 'https://www.svgrepo.com/show/452107/steam.svg' },
   'epic-games-store': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
   'epic games': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
-  'epic': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
-  'gog': { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
-  'ubisoft': { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
-  'uplay': { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
-  'origin': { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
-  'ea': { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
+  epic: { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
+  gog: { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
+  ubisoft: { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
+  uplay: { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
+  origin: { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
+  ea: { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
   'itch.io': { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
-  'itchio': { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
-  'ps5': { name: 'PS5', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
-  'ps4': { name: 'PS4', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
-  'playstation': { name: 'PlayStation', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  itchio: { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
+  ps5: { name: 'PS5', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  ps4: { name: 'PS4', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  playstation: { name: 'PlayStation', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
   'xbox-series-xs': { name: 'Xbox Series', icon: 'https://www.svgrepo.com/show/303368/xbox-9-logo.svg' },
   'xbox-one': { name: 'Xbox One', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
-  'xbox': { name: 'Xbox', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
-  'switch': { name: 'Switch', icon: 'https://www.svgrepo.com/show/388137/nintendo-switch.svg' },
-  'android': { name: 'Android', icon: 'https://www.svgrepo.com/show/475427/android.svg' },
-  'ios': { name: 'iOS', icon: 'https://www.svgrepo.com/show/494331/apple-round.svg' },
+  xbox: { name: 'Xbox', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
+  switch: { name: 'Switch', icon: 'https://www.svgrepo.com/show/388137/nintendo-switch.svg' },
+  android: { name: 'Android', icon: 'https://www.svgrepo.com/show/475427/android.svg' },
+  ios: { name: 'iOS', icon: 'https://www.svgrepo.com/show/494331/apple-round.svg' },
   'drm-free': { name: 'DRM-Free', icon: 'https://www.svgrepo.com/show/477064/unlock.svg' },
-  'pc': { name: 'PC', icon: 'https://www.svgrepo.com/show/382713/windows-applications.svg' },
+  pc: { name: 'PC', icon: 'https://www.svgrepo.com/show/382713/windows-applications.svg' },
 };
 
 interface FavoriteButtonProps {
@@ -195,7 +209,7 @@ interface StoreMeta {
 
 interface GiveawayItemProps {
   giveaway: FreeGiveaway;
-  variant?: 'normal' | 'compact' | 'minimal';
+  variant?: GiveawayCardVariant;
   ctaText?: string;
   isSaved?: boolean;
   onToggleSave?: () => void;
@@ -230,9 +244,10 @@ export default function GiveawayItem({
   variant = 'normal',
   ctaText,
   isSaved = false,
-  onToggleSave = () => { },
+  onToggleSave = () => {},
 }: GiveawayItemProps) {
   const { themeMode, amoledEnabled, accent } = useCustomTheme();
+  const { formatSecondary } = useCurrency();
   const { t } = useTranslation();
   const [modalVisible, setModalVisible] = useState(false);
   const [contextMenuVisible, setContextMenuVisible] = useState(false);
@@ -245,14 +260,12 @@ export default function GiveawayItem({
     }
     setContextMenuVisible(true);
   };
+
   const [localIsSaved, setLocalIsSaved] = useState(isSaved);
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
   const translateY = useRef(new Animated.Value(0)).current;
-
-  // Touch claim animation scale state
   const claimScale = useRef(new Animated.Value(1)).current;
 
-  // Live countdown state
   const [timeLeft, setTimeLeft] = useState<{
     days: number;
     hours: number;
@@ -273,7 +286,7 @@ export default function GiveawayItem({
     if (modalVisible) {
       translateY.setValue(0);
     }
-  }, [modalVisible]);
+  }, [modalVisible, translateY]);
 
   useEffect(() => {
     let isMounted = true;
@@ -370,9 +383,7 @@ export default function GiveawayItem({
 
           if (stored) {
             const parsed: FreeGiveaway[] = JSON.parse(stored);
-
             const exists = parsed.some((item) => item.id === giveaway.id);
-
             setLocalIsSaved(exists);
           } else {
             setLocalIsSaved(false);
@@ -492,6 +503,7 @@ export default function GiveawayItem({
   const currentStoreIcon = storeMetaInfo?.icon || null;
 
   const isDark = themeMode === 'dark';
+  const isPoster = variant === 'poster';
   const isCompact = variant === 'compact';
   const isMinimal = variant === 'minimal';
 
@@ -499,7 +511,8 @@ export default function GiveawayItem({
   const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
   const minimalBgColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
 
-  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.3)';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.14)';
+  const posterRimBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.12)';
 
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
@@ -507,9 +520,20 @@ export default function GiveawayItem({
 
   const worthValue = giveaway.worth || 'N/A';
   const hasWorth = worthValue !== 'N/A' && worthValue !== '0' && worthValue !== '$0.00';
+  const localWorth = hasWorth ? formatSecondary(worthValue) : null;
   const imageUri = giveaway.thumbnail || giveaway.image;
 
   const padZero = (n: number) => String(n).padStart(2, '0');
+
+  const compactCountdown = timeLeft
+    ? timeLeft.isExpired
+      ? 'Expired'
+      : timeLeft.days > 0
+        ? `${timeLeft.days}d ${padZero(timeLeft.hours)}h left`
+        : timeLeft.hours > 0
+          ? `${timeLeft.hours}h ${padZero(timeLeft.minutes)}m left`
+          : `${timeLeft.minutes}m ${padZero(timeLeft.seconds)}s left`
+    : null;
 
   const panResponder = useRef(
     PanResponder.create({
@@ -543,6 +567,239 @@ export default function GiveawayItem({
 
   return (
     <>
+      {/* POSTER VARIANT (Mobile-First Full-Bleed Showcase) */}
+      {isPoster && (
+        <Pressable
+          onPress={handleOpenModal}
+          onLongPress={handleLongPressCard}
+          delayLongPress={320}
+          className="active:opacity-95"
+        >
+          <View
+            key={giveaway.id}
+            style={[
+              {
+                height: 238,
+                borderRadius: 24,
+                overflow: 'hidden',
+                borderWidth: 1,
+                borderColor: posterRimBorder,
+                backgroundColor: '#101016',
+                opacity: isViewed ? 0.68 : 1,
+              },
+              Platform.select({
+                ios: {
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: isDark ? 6 : 10 },
+                  shadowOpacity: isDark ? 0.42 : 0.16,
+                  shadowRadius: 14,
+                },
+                android: { elevation: isDark ? 5 : 6 },
+              }),
+            ]}
+            className="w-full mb-4 relative"
+          >
+            {imageUri ? (
+              <Image
+                source={{ uri: imageUri }}
+                style={{ width: '100%', height: '100%' }}
+                contentFit="cover"
+              />
+            ) : (
+              <View className="w-full h-full items-center justify-center bg-zinc-900">
+                <Game size="40" color={accent.primary} variant="Broken" />
+              </View>
+            )}
+
+            {/* Subtle top shade so header badges stay crisp over bright artwork */}
+            <View
+              pointerEvents="none"
+              style={{ backgroundColor: 'rgba(8, 8, 12, 0.28)', height: '28%' }}
+              className="absolute top-0 inset-x-0"
+            />
+            <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
+
+            {/* Smooth 7-stop exponential bottom vignette (zero extra dependencies) */}
+            {POSTER_SCRIM_STOPS.map((stop, idx) => (
+              <View
+                key={idx}
+                pointerEvents="none"
+                style={{
+                  backgroundColor: `rgba(8, 8, 12, ${stop.opacity})`,
+                  height: stop.height,
+                }}
+                className="absolute bottom-0 inset-x-0"
+              />
+            ))}
+
+            {/* Top Floating Pills */}
+            <View className="absolute top-3 inset-x-3 flex-row items-center justify-between gap-2">
+              <View className="bg-black/70 px-2.5 py-1.5 rounded-full border border-white/15 flex-row items-center gap-1.5 shrink">
+                {currentStoreIcon ? (
+                  <Image
+                    source={{ uri: currentStoreIcon }}
+                    style={{ width: 13, height: 13 }}
+                    contentFit="contain"
+                  />
+                ) : (
+                  <Shop size="12" color={accent.iconDark} variant="Bold" />
+                )}
+                <Text
+                  numberOfLines={1}
+                  className="text-[10px] font-montBlack text-white uppercase tracking-wider max-w-[125px]"
+                >
+                  {displayPlatform}
+                </Text>
+              </View>
+
+              <View className="flex-row items-center gap-1.5 shrink-0">
+                {compactCountdown ? (
+                  <View
+                    style={{
+                      backgroundColor: timeLeft?.isExpired
+                        ? 'rgba(225, 29, 72, 0.88)'
+                        : 'rgba(10, 10, 14, 0.72)',
+                      borderColor: timeLeft?.isExpired
+                        ? 'rgba(255, 255, 255, 0.25)'
+                        : 'rgba(255, 255, 255, 0.16)',
+                    }}
+                    className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1"
+                  >
+                    <TimerStart
+                      size="11"
+                      color={timeLeft?.isExpired ? '#ffffff' : '#fb7185'}
+                      variant="Bold"
+                    />
+                    <Text className="text-[9px] font-montBlack text-white tracking-wide">
+                      {compactCountdown}
+                    </Text>
+                  </View>
+                ) : (
+                  <View className="bg-emerald-500/90 px-2.5 py-1.5 rounded-full border border-emerald-300/30">
+                    <Text className="text-[9px] font-montBlack text-white uppercase tracking-wider">
+                      100% OFF
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
+
+            {/* Bottom Content & Action Bar */}
+            <View className="absolute bottom-0 inset-x-0 px-3.5 pb-3.5 pt-2">
+              {/* Metadata Micro-Row */}
+              <View className="flex-row items-center gap-1.5 mb-1.5 flex-wrap">
+                {Boolean(giveaway.type) && (
+                  <View className="bg-white/15 px-2 py-0.5 rounded-md border border-white/15">
+                    <Text className="text-[8px] font-montBlack text-white/95 uppercase tracking-widest">
+                      {giveaway.type}
+                    </Text>
+                  </View>
+                )}
+
+                {isNew && (
+                  <View className="bg-emerald-500/90 px-2 py-0.5 rounded-md">
+                    <Text className="text-[8px] font-montBlack text-white uppercase tracking-widest">
+                      NEW
+                    </Text>
+                  </View>
+                )}
+
+                {giveaway.keys_left && giveaway.keys_left !== 'N/A' && (
+                  <View className="bg-amber-500/25 px-2 py-0.5 rounded-md border border-amber-400/35">
+                    <Text className="text-[8px] font-montBlack text-amber-200 uppercase tracking-wider">
+                      {giveaway.keys_left} Keys
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Hero Title */}
+              <Text
+                numberOfLines={2}
+                style={{
+                  textShadowColor: 'rgba(0, 0, 0, 0.65)',
+                  textShadowOffset: { width: 0, height: 1 },
+                  textShadowRadius: 4,
+                }}
+                className="text-white font-montBlack text-[18px] leading-snug tracking-tight mb-2.5"
+              >
+                {giveaway.title}
+              </Text>
+
+              {/* Hairline Footer Row: Price + Quick Actions + Claim Pill */}
+              <View
+                style={{
+                  borderTopWidth: 1,
+                  borderColor: 'rgba(255, 255, 255, 0.14)',
+                }}
+                className="flex-row items-center justify-between gap-2 pt-2.5"
+              >
+                <View className="shrink">
+                  <View className="flex-row items-baseline gap-1.5">
+                    <Text className="font-montBlack text-base text-emerald-400 tracking-tight">
+                      {t('deals.free_uppercase')}
+                    </Text>
+                    {hasWorth && (
+                      <Text className="text-[11px] font-montBold line-through text-zinc-300/80">
+                        {worthValue}
+                      </Text>
+                    )}
+                  </View>
+                  {localWorth && (
+                    <Text className="text-[9px] font-mont text-zinc-300/75 mt-0.5">
+                      Worth {localWorth}
+                    </Text>
+                  )}
+                </View>
+
+                <View className="flex-row items-center gap-1.5 shrink-0">
+                  <FavoriteButton
+                    isSaved={localIsSaved}
+                    onToggle={handleToggle}
+                    containerStyle={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                      borderColor: 'rgba(255, 255, 255, 0.22)',
+                    }}
+                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
+                    iconSize="15"
+                    inactiveColor="#ffffff"
+                    hitSlop={6}
+                  />
+
+                  <Pressable
+                    onPress={handleShare}
+                    hitSlop={6}
+                    style={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                      borderColor: 'rgba(255, 255, 255, 0.22)',
+                    }}
+                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
+                  >
+                    <ShareIcon size="15" color="#ffffff" variant="Outline" />
+                  </Pressable>
+
+                  <Animated.View style={{ transform: [{ scale: claimScale }] }}>
+                    <Pressable
+                      onPressIn={handleClaimPressIn}
+                      onPressOut={handleClaimPressOut}
+                      onPress={handleOpenClaimSite}
+                      hitSlop={4}
+                      style={{ backgroundColor: accent.primary }}
+                      className="h-9 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85 shadow-md"
+                    >
+                      <ExportSquare size="13" color="#ffffff" variant="Bold" />
+                      <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
+                        {activeCtaText}
+                      </Text>
+                    </Pressable>
+                  </Animated.View>
+                </View>
+              </View>
+            </View>
+          </View>
+        </Pressable>
+      )}
+
       {/* MINIMAL VARIANT */}
       {isMinimal && (
         <Pressable
@@ -564,7 +821,6 @@ export default function GiveawayItem({
               <Image source={{ uri: imageUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
               <View className="absolute inset-0 bg-black/10" />
 
-              {/* TOP LEFT STORE ICON BADGE */}
               <View className="absolute top-1 left-1 bg-black/75 p-1 rounded-md border border-white/10 flex-row items-center justify-center z-10">
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 12, height: 12 }} contentFit="contain" />
@@ -676,7 +932,6 @@ export default function GiveawayItem({
               <Image source={{ uri: imageUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
               <View className="absolute inset-0 bg-black/10" />
 
-              {/* TOP LEFT STORE ICON BADGE */}
               <View className="absolute top-1.5 left-1.5 bg-black/75 p-1 rounded-lg border border-white/10 flex-row items-center justify-center z-10">
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 14, height: 14 }} contentFit="contain" />
@@ -761,7 +1016,7 @@ export default function GiveawayItem({
       )}
 
       {/* NORMAL VARIANT */}
-      {!isMinimal && !isCompact && (
+      {!isPoster && !isMinimal && !isCompact && (
         <Pressable
           onPress={handleOpenModal}
           onLongPress={handleLongPressCard}
@@ -789,7 +1044,6 @@ export default function GiveawayItem({
               <Image source={{ uri: imageUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
               <View className="absolute inset-0 bg-black/10" />
 
-              {/* TOP LEFT STORE ICON & PLATFORM BADGE */}
               <View className="absolute top-3 left-3 bg-black/75 px-2 py-1 rounded-lg border border-white/10 flex-row items-center gap-1.5 z-10">
                 {currentStoreIcon ? (
                   <Image source={{ uri: currentStoreIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
@@ -804,7 +1058,6 @@ export default function GiveawayItem({
                 </Text>
               </View>
 
-              {/* TOP RIGHT VALUE BADGE */}
               {hasWorth && (
                 <View
                   style={{ backgroundColor: accent.primary }}
@@ -908,7 +1161,15 @@ export default function GiveawayItem({
       >
         <View className="flex-1 justify-end">
           <Pressable
-            style={{ ...Platform.select({ web: { cursor: 'default' } }), position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{
+              ...Platform.select({ web: { cursor: 'default' } }),
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: 'rgba(0, 0, 0, 0.58)',
+            }}
             onPress={() => setModalVisible(false)}
           />
 
@@ -1036,15 +1297,17 @@ export default function GiveawayItem({
                       {giveaway.instructions}
                     </ThemedText>
                   </View>
-                ) : hasWorth && (
-                  <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                    <ThemedText style={{ color: accent.soft }} className="font-montBold text-[12px] mb-1">
-                      {t('deals.breakdown_title')}
-                    </ThemedText>
-                    <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
-                      {t('deals.breakdown_body', { saved: worthValue, original: worthValue, percent: '100' })}
-                    </ThemedText>
-                  </View>
+                ) : (
+                  hasWorth && (
+                    <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
+                      <ThemedText style={{ color: accent.soft }} className="font-montBold text-[12px] mb-1">
+                        {t('deals.breakdown_title')}
+                      </ThemedText>
+                      <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
+                        {t('deals.breakdown_body', { saved: worthValue, original: worthValue, percent: '100' })}
+                      </ThemedText>
+                    </View>
+                  )
                 )}
               </ScrollView>
 
@@ -1115,7 +1378,6 @@ export default function GiveawayItem({
         onToggleSave={handleToggle}
         onOpenLink={handleOpenClaimSite}
       />
-
     </>
   );
 }

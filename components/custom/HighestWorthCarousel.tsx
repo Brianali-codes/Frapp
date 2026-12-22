@@ -1,16 +1,15 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View,
-  ImageBackground,
   Pressable,
   Platform,
   Animated,
   Text,
   Modal,
   ScrollView,
-  Dimensions,
   PanResponder,
   Share,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { openDealLink } from '@/lib/openDealLink';
@@ -32,9 +31,11 @@ import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 import ArrowRight from 'iconsax-react-nativejs/dist/cjs/ArrowRight';
 
-const CORE_BANNER_HEIGHT = 160;
+const CORE_BANNER_HEIGHT = 168;
 const AUTOSCROLL_INTERVAL = 5000;
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
+const HORIZONTAL_PADDING = 16; // Matches parent ScrollView px-4
+const CARD_GAP = 12;
+const PEEK_WIDTH = 26; // Reveals the next card edge so users know they can swipe
 
 // Sparkle Burst Particle Constants
 const SPARKLE_COUNT = 6;
@@ -48,28 +49,28 @@ const SPARKLE_PARTICLES = Array.from({ length: SPARKLE_COUNT }).map((_, i) => {
 
 // GamerPower Native Platform Icon Dictionary
 const GAMERPOWER_PLATFORMS_MAP: Record<string, { name: string; icon: string }> = {
-  'steam': { name: 'Steam', icon: 'https://www.svgrepo.com/show/452107/steam.svg' },
+  steam: { name: 'Steam', icon: 'https://www.svgrepo.com/show/452107/steam.svg' },
   'epic-games-store': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
   'epic games': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
-  'epic': { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
-  'gog': { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
-  'ubisoft': { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
-  'uplay': { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
-  'origin': { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
-  'ea': { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
+  epic: { name: 'Epic Games', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
+  gog: { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
+  ubisoft: { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
+  uplay: { name: 'Ubisoft', icon: 'https://www.cheapshark.com/img/stores/icons/13.png' },
+  origin: { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
+  ea: { name: 'EA Play', icon: 'https://www.cheapshark.com/img/stores/icons/7.png' },
   'itch.io': { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
-  'itchio': { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
-  'ps5': { name: 'PS5', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
-  'ps4': { name: 'PS4', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
-  'playstation': { name: 'PlayStation', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  itchio: { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
+  ps5: { name: 'PS5', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  ps4: { name: 'PS4', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
+  playstation: { name: 'PlayStation', icon: 'https://www.svgrepo.com/show/452087/playstation.svg' },
   'xbox-series-xs': { name: 'Xbox Series', icon: 'https://www.svgrepo.com/show/303368/xbox-9-logo.svg' },
   'xbox-one': { name: 'Xbox One', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
-  'xbox': { name: 'Xbox', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
-  'switch': { name: 'Switch', icon: 'https://www.svgrepo.com/show/388137/nintendo-switch.svg' },
-  'android': { name: 'Android', icon: 'https://www.svgrepo.com/show/475427/android.svg' },
-  'ios': { name: 'iOS', icon: 'https://www.svgrepo.com/show/494331/apple-round.svg' },
+  xbox: { name: 'Xbox', icon: 'https://www.svgrepo.com/show/452137/xbox.svg' },
+  switch: { name: 'Switch', icon: 'https://www.svgrepo.com/show/388137/nintendo-switch.svg' },
+  android: { name: 'Android', icon: 'https://www.svgrepo.com/show/475427/android.svg' },
+  ios: { name: 'iOS', icon: 'https://www.svgrepo.com/show/494331/apple-round.svg' },
   'drm-free': { name: 'DRM-Free', icon: 'https://www.svgrepo.com/show/477064/unlock.svg' },
-  'pc': { name: 'PC', icon: 'https://www.svgrepo.com/show/382713/windows-applications.svg' },
+  pc: { name: 'PC', icon: 'https://www.svgrepo.com/show/382713/windows-applications.svg' },
 };
 
 interface CheapSharkStore {
@@ -222,6 +223,8 @@ interface HighestWorthCarouselProps {
 
 export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarouselProps) {
   const { t } = useTranslation();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+
   const [items, setItems] = useState<Giveaway[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -229,15 +232,18 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   const [selectedItem, setSelectedItem] = useState<Giveaway | null>(null);
   const [localIsSaved, setLocalIsSaved] = useState(false);
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
-  const [containerWidth, setContainerWidth] = useState(SCREEN_WIDTH - 48);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [timerResetTick, setTimerResetTick] = useState(0);
 
-  const slideAnim = useRef(new Animated.Value(0)).current;
+  const carouselRef = useRef<any>(null);
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const activeIndexRef = useRef(0);
+  const isDraggingRef = useRef(false);
+  const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const translateY = useRef(new Animated.Value(0)).current;
-
-  // Touch claim animation scale state
   const claimScale = useRef(new Animated.Value(1)).current;
 
-  // Live countdown state
   const [timeLeft, setTimeLeft] = useState<{
     days: number;
     hours: number;
@@ -246,20 +252,64 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     isExpired: boolean;
   } | null>(null);
 
-  const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-
   const { themeMode, amoledEnabled, accent } = useCustomTheme();
   const isDark = themeMode === 'dark';
 
   const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
   const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
-  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.3)';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.14)';
   const placeholderBg = isDark ? '#27272a' : '#e4e4e7';
   const iconColor = isDark ? accent.iconDark : accent.iconLight;
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
 
   const padZero = (n: number) => String(n).padStart(2, '0');
+
+  const resolvedViewportWidth = viewportWidth > 0 ? viewportWidth : windowWidth;
+  const effectivePeek = items.length > 1 ? PEEK_WIDTH : 0;
+  const cardWidth = Math.max(
+    220,
+    resolvedViewportWidth - HORIZONTAL_PADDING * 2 - effectivePeek
+  );
+  const snapInterval = cardWidth + CARD_GAP;
+  const maxOffset = Math.max(0, (items.length - 1) * snapInterval - effectivePeek);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  const scrollToOffset = useCallback((x: number, animated = true) => {
+    const node = carouselRef.current;
+    if (!node) return;
+    if (typeof node.scrollTo === 'function') {
+      node.scrollTo({ x, animated });
+    } else if (typeof node.getNode === 'function') {
+      node.getNode()?.scrollTo?.({ x, animated });
+    }
+  }, []);
+
+  const goToSlide = useCallback(
+    (index: number, shouldResetTimer = true) => {
+      if (items.length === 0) return;
+      const clamped = Math.max(0, Math.min(items.length - 1, index));
+      const targetX = Math.min(clamped * snapInterval, maxOffset);
+      activeIndexRef.current = clamped;
+      setActiveIndex(clamped);
+      scrollToOffset(targetX, true);
+      if (shouldResetTimer) {
+        setTimerResetTick((n) => n + 1);
+      }
+    },
+    [items.length, snapInterval, maxOffset, scrollToOffset]
+  );
+
+  // Sync scroll offset if screen dimensions change (rotation / resize)
+  useEffect(() => {
+    if (items.length > 0 && activeIndexRef.current > 0) {
+      const targetX = Math.min(activeIndexRef.current * snapInterval, maxOffset);
+      scrollToOffset(targetX, false);
+    }
+  }, [snapInterval, maxOffset, items.length, scrollToOffset]);
 
   // Load store metadata for store logos and names
   useEffect(() => {
@@ -310,11 +360,6 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     };
   }, []);
 
-  // Reset slide animation position when active index changes
-  useEffect(() => {
-    slideAnim.setValue(0);
-  }, [activeIndex]);
-
   // Helper to retrieve resolved Store Name & Icon
   const getStoreMeta = (item: Giveaway | null): StoreMeta | null => {
     if (!item) return null;
@@ -346,7 +391,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     if (modalVisible) {
       translateY.setValue(0);
     }
-  }, [modalVisible]);
+  }, [modalVisible, translateY]);
 
   // Real-time tick timer calculating remaining duration down to seconds
   useEffect(() => {
@@ -463,10 +508,9 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     fetchTopWorth();
   }, []);
 
-  const nextIndex = items.length > 0 ? (activeIndex === items.length - 1 ? 0 : activeIndex + 1) : 0;
-
+  // Smart auto-scroll that pauses while dragging or while the detail modal is open
   useEffect(() => {
-    if (items.length <= 1 || modalVisible || containerWidth === 0) {
+    if (items.length <= 1 || modalVisible) {
       if (autoScrollTimer.current) {
         clearInterval(autoScrollTimer.current);
         autoScrollTimer.current = null;
@@ -475,21 +519,29 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
     }
 
     autoScrollTimer.current = setInterval(() => {
-      Animated.timing(slideAnim, {
-        toValue: -containerWidth,
-        duration: 450,
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) {
-          setActiveIndex((prev) => (prev === items.length - 1 ? 0 : prev + 1));
-        }
-      });
+      if (isDraggingRef.current) return;
+      const next = activeIndexRef.current >= items.length - 1 ? 0 : activeIndexRef.current + 1;
+      goToSlide(next, false);
     }, AUTOSCROLL_INTERVAL);
 
     return () => {
       if (autoScrollTimer.current) clearInterval(autoScrollTimer.current);
     };
-  }, [items, slideAnim, modalVisible, containerWidth]);
+  }, [items.length, modalVisible, timerResetTick, goToSlide]);
+
+  const syncIndexFromOffset = (offsetX: number) => {
+    if (items.length <= 1) return;
+    let nextIdx: number;
+    if (offsetX >= maxOffset - 8) {
+      nextIdx = items.length - 1;
+    } else {
+      nextIdx = Math.max(0, Math.min(items.length - 1, Math.round(offsetX / snapInterval)));
+    }
+    if (nextIdx !== activeIndexRef.current) {
+      activeIndexRef.current = nextIdx;
+      setActiveIndex(nextIdx);
+    }
+  };
 
   const handleCardPress = (item: Giveaway) => {
     setSelectedItem(item);
@@ -540,7 +592,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
       onPanResponderRelease: (_, gestureState) => {
         if (gestureState.dy > 100) {
           Animated.timing(translateY, {
-            toValue: SCREEN_HEIGHT * 0.7,
+            toValue: windowHeight * 0.7,
             duration: 220,
             useNativeDriver: true,
           }).start(() => {
@@ -561,15 +613,16 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
   if (loading) {
     return (
-      <View className="w-full mb-6">
-        <View style={{ height: 265, backgroundColor: placeholderBg }} className="w-full rounded-2xl opacity-30 animate-pulse" />
+      <View className="mb-6">
+        <View
+          style={{ height: 272, backgroundColor: placeholderBg }}
+          className="w-full rounded-3xl opacity-30 animate-pulse"
+        />
       </View>
     );
   }
 
   if (items.length === 0) return null;
-
-  const currentItem = items[activeIndex];
 
   const selectedStoreMeta = getStoreMeta(selectedItem);
   const selectedDisplayPlatform =
@@ -582,138 +635,257 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
   const shadowStyle = Platform.select({
     ios: {
       shadowColor: '#000000',
-      shadowOffset: { width: 0, height: isDark ? 4 : 5 },
-      shadowOpacity: isDark ? 0.22 : 0.06,
-      shadowRadius: isDark ? 8 : 10,
+      shadowOffset: { width: 0, height: isDark ? 4 : 6 },
+      shadowOpacity: isDark ? 0.28 : 0.09,
+      shadowRadius: isDark ? 8 : 12,
     },
-    android: { elevation: isDark ? 2 : 4 },
+    android: { elevation: isDark ? 3 : 4 },
   });
 
   const selectedItemWorth = selectedItem?.worth || 'N/A';
   const selectedItemHasWorth =
     selectedItemWorth !== 'N/A' && selectedItemWorth !== '0' && selectedItemWorth !== '$0.00';
 
-  const renderCardContent = (item: Giveaway, rankIndex: number) => {
-    const meta = getStoreMeta(item);
-    const platform = meta?.name || item.platform || item.platforms || t('deals.store', 'Digital Store');
-    const storeIcon = meta?.icon || null;
-    const worth = item.worth || 'N/A';
-
-    return (
-      <View style={{ width: containerWidth }} className="w-full">
-        <View style={{ height: CORE_BANNER_HEIGHT }} className="w-full relative bg-zinc-900 overflow-hidden">
-          <ImageBackground source={{ uri: item.image }} className="w-full h-full" resizeMode="cover">
-            <View className="absolute inset-0 bg-black/15" />
-
-            {/* TOP LEFT VALUE BADGE */}
-            <View className="absolute top-3 left-3 bg-black/75 px-2.5 py-1 rounded-md border border-white/10 z-10">
-              <View className="flex-row items-center gap-1">
-                <Flash size="10" color="#eab308" variant="Bold" />
-                <Text className="text-[9px] font-montBlack text-yellow-500 tracking-wider">
-                  TOP #{rankIndex + 1} VALUE
-                </Text>
-              </View>
-            </View>
-
-            {/* TOP RIGHT STORE ICON & NAME BADGE */}
-            <View className="absolute top-3 right-3 bg-black/75 px-2 py-1 rounded-lg border border-white/10 flex-row items-center gap-1.5 z-10">
-              {storeIcon ? (
-                <Image source={{ uri: storeIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
-              ) : (
-                <Shop size="14" color={accent.iconDark} variant="Bold" />
-              )}
-              <Text
-                style={{ color: accent.iconDark }}
-                className="text-[9px] font-montBlack uppercase tracking-wider"
-              >
-                {platform}
-              </Text>
-            </View>
-          </ImageBackground>
-        </View>
-
-        <View className="p-4 space-y-2">
-          <View>
-            <ThemedText numberOfLines={1} className="font-montBlack text-base tracking-tight mb-0.5">
-              {item.title}
-            </ThemedText>
-            <ThemedText numberOfLines={2} className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont">
-              {item.description}
-            </ThemedText>
-          </View>
-
-          <View
-            style={{ borderTopWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' }}
-            className="flex-row items-center justify-between pt-2.5 mt-0.5"
-          >
-            <View className="flex-row items-center gap-1">
-              <ThemedText style={{ color: accent.primary }} className="text-[10px] font-montBlack uppercase tracking-widest">
-                {t('deals.breakdown_title')}
-              </ThemedText>
-              <ArrowRight size="11" color={accent.primary} variant="Bold" />
-            </View>
-            <ThemedText className="text-[10px] line-through decoration-red-500 font-montBlack text-emerald-500">
-              {worth}
-            </ThemedText>
-          </View>
-        </View>
-      </View>
-    );
-  };
-
   return (
-    <View className="w-full mb-6">
-      <Pressable
-        onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
-        onPress={() => handleCardPress(currentItem)}
-        style={[
+    <View
+      className="mb-6 -mx-4"
+      onLayout={(e) => {
+        const nextWidth = e.nativeEvent.layout.width;
+        if (Math.abs(nextWidth - viewportWidth) > 1) {
+          setViewportWidth(nextWidth);
+        }
+      }}
+    >
+      <Animated.ScrollView
+        ref={carouselRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        decelerationRate="fast"
+        snapToInterval={snapInterval}
+        snapToAlignment="start"
+        disableIntervalMomentum={true}
+        contentContainerStyle={{
+          paddingHorizontal: HORIZONTAL_PADDING,
+          paddingVertical: 4,
+        }}
+        scrollEventThrottle={16}
+        onScrollBeginDrag={() => {
+          isDraggingRef.current = true;
+        }}
+        onScrollEndDrag={(e) => {
+          const offsetX = e.nativeEvent.contentOffset.x;
+          syncIndexFromOffset(offsetX);
+          if (Platform.OS === 'web') {
+            isDraggingRef.current = false;
+            setTimerResetTick((n) => n + 1);
+          }
+        }}
+        onMomentumScrollEnd={(e) => {
+          isDraggingRef.current = false;
+          syncIndexFromOffset(e.nativeEvent.contentOffset.x);
+          setTimerResetTick((n) => n + 1);
+        }}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
           {
-            borderWidth: 1,
-            borderColor: adaptiveBorderColor,
-            backgroundColor: cardBgColor,
-          },
-          shadowStyle,
-        ]}
-        className="rounded-2xl overflow-hidden w-full mb-2 active:opacity-95"
+            useNativeDriver: Platform.OS !== 'web',
+            listener: (e: any) => {
+              if (Platform.OS === 'web') {
+                syncIndexFromOffset(e.nativeEvent.contentOffset.x);
+              }
+            },
+          }
+        )}
       >
-        <View style={{ width: '100%', overflow: 'hidden' }}>
-          <Animated.View
-            style={{
-              flexDirection: 'row',
-              width: containerWidth * 2,
-              transform: [{ translateX: slideAnim }],
-            }}
-          >
-            {/* Current Active Card */}
-            {renderCardContent(currentItem, activeIndex)}
+        {items.map((item, rankIndex) => {
+          const meta = getStoreMeta(item);
+          const platform =
+            meta?.name || item.platform || item.platforms || t('deals.store', 'Digital Store');
+          const storeIcon = meta?.icon || null;
+          const worth = item.worth || 'N/A';
+          const hasWorth = worth !== 'N/A' && worth !== '0' && worth !== '$0.00';
+          const slideImageUri = item.image || item.thumbnail;
 
-            {/* Next Card Sliding In */}
-            {items[nextIndex] && renderCardContent(items[nextIndex], nextIndex)}
-          </Animated.View>
-        </View>
-      </Pressable>
+          const inputRange = [
+            (rankIndex - 1) * snapInterval,
+            Math.min(rankIndex * snapInterval, maxOffset),
+            (rankIndex + 1) * snapInterval,
+          ];
+          const cardScale =
+            items.length > 1
+              ? scrollX.interpolate({
+                  inputRange,
+                  outputRange: [0.96, 1, 0.96],
+                  extrapolate: 'clamp',
+                })
+              : 1;
 
-      {/* Indicator Dots */}
-      <View className="flex-row items-center justify-center gap-1.5 mt-1.5">
-        {items.map((_, dotIndex) => {
-          const isSelected = activeIndex === dotIndex;
           return (
-            <View
-              key={dotIndex}
+            <Animated.View
+              key={item.id ?? rankIndex}
               style={{
-                width: isSelected ? 14 : 6,
-                height: 6,
-                backgroundColor: isSelected
-                  ? accent.primary
-                  : isDark
-                    ? 'rgba(255, 255, 255, 0.2)'
-                    : 'rgba(0, 0, 0, 0.15)',
-                borderRadius: 999,
+                width: cardWidth,
+                marginRight: rankIndex === items.length - 1 ? 0 : CARD_GAP,
+                transform: [{ scale: cardScale }],
               }}
-            />
+            >
+              <Pressable
+                onPress={() => handleCardPress(item)}
+                style={[
+                  {
+                    borderWidth: 1,
+                    borderColor: adaptiveBorderColor,
+                    backgroundColor: cardBgColor,
+                  },
+                  shadowStyle,
+                ]}
+                className="rounded-3xl overflow-hidden active:opacity-95"
+              >
+                {/* Artwork Banner */}
+                <View
+                  style={{ height: CORE_BANNER_HEIGHT }}
+                  className="w-full relative bg-zinc-900 overflow-hidden"
+                >
+                  {slideImageUri ? (
+                    <Image
+                      source={{ uri: slideImageUri }}
+                      style={{ width: '100%', height: '100%' }}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View className="w-full h-full items-center justify-center bg-zinc-900">
+                      <Game size="36" color={accent.primary} variant="Broken" />
+                    </View>
+                  )}
+
+                  {/* Soft scrim so top pills read cleanly over bright covers */}
+                  <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
+                  <View
+                    pointerEvents="none"
+                    style={{ backgroundColor: 'rgba(10,10,14,0.45)', height: '42%' }}
+                    className="absolute bottom-0 inset-x-0"
+                  />
+
+                  {/* TOP LEFT VALUE RANK BADGE */}
+                  <View className="absolute top-3 left-3 bg-black/75 px-2.5 py-1 rounded-full border border-white/15 z-10">
+                    <View className="flex-row items-center gap-1">
+                      <Flash size="10" color="#eab308" variant="Bold" />
+                      <Text className="text-[9px] font-montBlack text-yellow-400 tracking-wider">
+                        TOP #{rankIndex + 1} VALUE
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* TOP RIGHT STORE ICON & NAME BADGE */}
+                  <View className="absolute top-3 right-3 bg-black/75 px-2.5 py-1 rounded-full border border-white/15 flex-row items-center gap-1.5 z-10">
+                    {storeIcon ? (
+                      <Image
+                        source={{ uri: storeIcon }}
+                        style={{ width: 13, height: 13 }}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <Shop size="12" color={accent.iconDark} variant="Bold" />
+                    )}
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: accent.iconDark }}
+                      className="text-[9px] font-montBlack uppercase tracking-wider max-w-[96px]"
+                    >
+                      {platform}
+                    </Text>
+                  </View>
+
+                  {/* BOTTOM RIGHT COUNTER BADGE */}
+                  <View className="absolute bottom-2.5 right-3 bg-black/70 px-2 py-0.5 rounded-full border border-white/10">
+                    <Text className="text-[9px] font-montBold text-white/90">
+                      {rankIndex + 1}/{items.length}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Card Copy & Footer */}
+                <View className="p-4">
+                  <View>
+                    <ThemedText
+                      numberOfLines={1}
+                      className="font-montBlack text-base tracking-tight mb-1"
+                    >
+                      {item.title}
+                    </ThemedText>
+                    <ThemedText
+                      numberOfLines={2}
+                      style={{ minHeight: 34 }}
+                      className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont"
+                    >
+                      {item.description}
+                    </ThemedText>
+                  </View>
+
+                  <View
+                    style={{
+                      borderTopWidth: 1,
+                      borderColor: isDark
+                        ? 'rgba(255,255,255,0.06)'
+                        : 'rgba(0,0,0,0.05)',
+                    }}
+                    className="flex-row items-center justify-between pt-3 mt-2.5"
+                  >
+                    <View className="flex-row items-center gap-1">
+                      <ThemedText
+                        style={{ color: accent.primary }}
+                        className="text-[10px] font-montBlack uppercase tracking-widest"
+                      >
+                        {t('deals.breakdown_title')}
+                      </ThemedText>
+                      <ArrowRight size="11" color={accent.primary} variant="Bold" />
+                    </View>
+
+                    <View className="flex-row items-center gap-1.5">
+                      {hasWorth && (
+                        <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                          {worth}
+                        </Text>
+                      )}
+                      <View className="bg-emerald-500/15 px-2 py-0.5 rounded-full">
+                        <ThemedText className="text-[10px] font-montBlack text-emerald-500 uppercase">
+                          {t('deals.free_uppercase', 'FREE')}
+                        </ThemedText>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            </Animated.View>
           );
         })}
-      </View>
+      </Animated.ScrollView>
+
+      {/* Interactive Tappable Pagination Dots */}
+      {items.length > 1 && (
+        <View className="flex-row items-center justify-center gap-1.5 mt-2">
+          {items.map((_, dotIndex) => {
+            const isSelected = activeIndex === dotIndex;
+            return (
+              <Pressable
+                key={dotIndex}
+                onPress={() => goToSlide(dotIndex)}
+                hitSlop={8}
+                style={{
+                  width: isSelected ? 20 : 6,
+                  height: 6,
+                  backgroundColor: isSelected
+                    ? accent.primary
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.22)'
+                      : 'rgba(0, 0, 0, 0.16)',
+                  borderRadius: 999,
+                }}
+              />
+            );
+          })}
+        </View>
+      )}
 
       {/* 70% HEIGHT INTERACTIVE DETAIL MODAL */}
       <Modal
@@ -728,7 +900,14 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
         {selectedItem && (
           <View className="flex-1 justify-end">
             <Pressable
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.58)',
+              }}
               onPress={() => {
                 setModalVisible(false);
                 setSelectedItem(null);
@@ -737,7 +916,7 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
             <Animated.View
               style={{
-                height: SCREEN_HEIGHT * 0.7,
+                height: windowHeight * 0.7,
                 backgroundColor: modalBgColor,
                 borderTopLeftRadius: 32,
                 borderTopRightRadius: 32,
@@ -773,7 +952,11 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                   className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg flex-row items-center gap-2"
                 >
                   {selectedStoreIcon ? (
-                    <Image source={{ uri: selectedStoreIcon }} style={{ width: 16, height: 16 }} contentFit="contain" />
+                    <Image
+                      source={{ uri: selectedStoreIcon }}
+                      style={{ width: 16, height: 16 }}
+                      contentFit="contain"
+                    />
                   ) : (
                     <Shop size="14" color={accent.iconDark} variant="Bold" />
                   )}
@@ -817,7 +1000,10 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
                   <View className="flex-row flex-wrap gap-2 mb-4">
                     {selectedItem.status && (
-                      <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                      >
                         <View className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                         <ThemedText className="text-[10px] font-montBold opacity-85 uppercase tracking-wide">
                           {selectedItem.status}
@@ -826,25 +1012,46 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
                     )}
 
                     {timeLeft ? (
-                      <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
-                        <TimerStart size="12" color={timeLeft.isExpired ? '#f43f5e' : '#e11d48'} variant="Outline" />
-                        <ThemedText className={`text-[10px] font-montBold ${timeLeft.isExpired ? 'text-rose-500' : 'text-rose-500 dark:text-rose-400'}`}>
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                      >
+                        <TimerStart
+                          size="12"
+                          color={timeLeft.isExpired ? '#f43f5e' : '#e11d48'}
+                          variant="Outline"
+                        />
+                        <ThemedText
+                          className={`text-[10px] font-montBold ${
+                            timeLeft.isExpired
+                              ? 'text-rose-500'
+                              : 'text-rose-500 dark:text-rose-400'
+                          }`}
+                        >
                           {timeLeft.isExpired
                             ? 'Expired'
                             : `${timeLeft.days > 0 ? `${timeLeft.days}d ` : ''}${padZero(timeLeft.hours)}h ${padZero(timeLeft.minutes)}m ${padZero(timeLeft.seconds)}s left`}
                         </ThemedText>
                       </View>
                     ) : (
-                      <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                      >
                         <CalendarTick size="12" color={iconColor} variant="Outline" />
                         <ThemedText className="text-[10px] font-montBold opacity-85">
-                          {selectedItem.end_date && selectedItem.end_date !== 'N/A' ? selectedItem.end_date : 'Limited Time'}
+                          {selectedItem.end_date && selectedItem.end_date !== 'N/A'
+                            ? selectedItem.end_date
+                            : 'Limited Time'}
                         </ThemedText>
                       </View>
                     )}
 
                     {selectedItem.keys_left && selectedItem.keys_left !== 'N/A' && (
-                      <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                      >
                         <InfoCircle size="12" color={iconColor} variant="Outline" />
                         <ThemedText className="text-[10px] font-montBold opacity-85">
                           Keys Left: {selectedItem.keys_left}
@@ -859,22 +1066,34 @@ export default function HighestWorthCarousel({ onClaimPress }: HighestWorthCarou
 
                   {selectedItem.instructions ? (
                     <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                      <ThemedText style={{ color: accent.soft }} className="font-montBold text-[11px] mb-1">
+                      <ThemedText
+                        style={{ color: accent.soft }}
+                        className="font-montBold text-[11px] mb-1"
+                      >
                         {t('giveaways.tracking.instructions_title')}
                       </ThemedText>
                       <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
                         {selectedItem.instructions}
                       </ThemedText>
                     </View>
-                  ) : selectedItemHasWorth && (
-                    <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
-                      <ThemedText style={{ color: accent.soft }} className="font-montBold text-[11px] mb-1">
-                        {t('deals.breakdown_title')}
-                      </ThemedText>
-                      <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
-                        {t('deals.breakdown_body', { saved: selectedItemWorth, original: selectedItemWorth, percent: '100' })}
-                      </ThemedText>
-                    </View>
+                  ) : (
+                    selectedItemHasWorth && (
+                      <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-2">
+                        <ThemedText
+                          style={{ color: accent.soft }}
+                          className="font-montBold text-[11px] mb-1"
+                        >
+                          {t('deals.breakdown_title')}
+                        </ThemedText>
+                        <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
+                          {t('deals.breakdown_body', {
+                            saved: selectedItemWorth,
+                            original: selectedItemWorth,
+                            percent: '100',
+                          })}
+                        </ThemedText>
+                      </View>
+                    )
                   )}
                 </ScrollView>
 

@@ -1,19 +1,18 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View,
-  ImageBackground,
-  Image,
   Pressable,
   Platform,
   Animated,
   Text,
   Modal,
   ScrollView,
-  Dimensions,
   PanResponder,
   Share,
-  ActivityIndicator
+  ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { openDealLink } from '@/lib/openDealLink';
 import { useCurrency } from '@/hooks/useCurrency';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -30,10 +29,13 @@ import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import TrendDown from 'iconsax-react-nativejs/dist/cjs/TrendDown';
+import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
-const CORE_BANNER_HEIGHT = 160;
+const CORE_BANNER_HEIGHT = 168;
 const AUTOSCROLL_INTERVAL = 5000;
+const HORIZONTAL_PADDING = 16; // Matches parent ScrollView px-4
+const CARD_GAP = 12;
+const PEEK_WIDTH = 26; // Reveals next slide edge so users know they can swipe
 
 // Animated Favorite Button Component with Sparkle Burst
 const SPARKLE_COUNT = 6;
@@ -49,10 +51,15 @@ interface FavoriteButtonProps {
   isSaved: boolean;
   onToggle: () => void;
   cardBgColor: string;
-  isDark: boolean;
+  inactiveColor: string;
 }
 
-function FavoriteButton({ isSaved, onToggle, cardBgColor, isDark }: FavoriteButtonProps) {
+function FavoriteButton({
+  isSaved,
+  onToggle,
+  cardBgColor,
+  inactiveColor,
+}: FavoriteButtonProps) {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const sparkleAnim = useRef(new Animated.Value(0)).current;
 
@@ -128,7 +135,7 @@ function FavoriteButton({ isSaved, onToggle, cardBgColor, isDark }: FavoriteButt
         <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
           <Heart
             size="18"
-            color={isSaved ? '#22c55e' : isDark ? '#a78bfa' : '#7c3aed'}
+            color={isSaved ? '#22c55e' : inactiveColor}
             variant={isSaved ? 'Bold' : 'Outline'}
           />
         </Animated.View>
@@ -193,7 +200,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
 
     const meta: StoreMeta = {
       name: s.storeName,
-      icon: fullIcon
+      icon: fullIcon,
     };
 
     compiledMap[s.storeID] = meta;
@@ -201,19 +208,19 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
   });
 
   const aliases: Record<string, string> = {
-    'steam': 'steam',
-    'epic': 'epic games store',
+    steam: 'steam',
+    epic: 'epic games store',
     'epic games': 'epic games store',
     'epic games store': 'epic games store',
-    'gog': 'gog',
+    gog: 'gog',
     'gog.com': 'gog',
-    'ubisoft': 'ubisoft connect',
-    'uplay': 'ubisoft connect',
-    'origin': 'ea play',
-    'ea': 'ea play',
+    ubisoft: 'ubisoft connect',
+    uplay: 'ubisoft connect',
+    origin: 'ea play',
+    ea: 'ea play',
     'ea app': 'ea play',
     'itch.io': 'itch.io',
-    'itch': 'itch.io',
+    itch: 'itch.io',
   };
 
   Object.entries(aliases).forEach(([alias, targetKey]) => {
@@ -228,6 +235,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
 export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProps) {
   const { t } = useTranslation();
   const { formatSecondary } = useCurrency();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const [items, setItems] = useState<FreeGiveaway[]>([]);
   const [loading, setLoading] = useState(true);
@@ -237,37 +245,81 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
   const [localIsSaved, setLocalIsSaved] = useState(false);
 
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
-
   const [extendedData, setExtendedData] = useState<ExtendedDealData | null>(null);
   const [loadingExtended, setLoadingExtended] = useState(false);
-  const [containerWidth, setContainerWidth] = useState(SCREEN_WIDTH - 48);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [timerResetTick, setTimerResetTick] = useState(0);
 
-  const slideAnim = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
+  const carouselRef = useRef<any>(null);
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const activeIndexRef = useRef(0);
+  const isDraggingRef = useRef(false);
   const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { themeMode } = useCustomTheme();
+  const translateY = useRef(new Animated.Value(0)).current;
+
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
   const isDark = themeMode === 'dark';
 
-  const cardBgColor = isDark ? '#2c2c35' : '#f1f2f6';
-  const adaptiveBorderColor = isDark
-    ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(0, 0, 0, 0.3)';
+  const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.14)';
   const placeholderBg = isDark ? '#27272a' : '#e4e4e7';
-  const iconColor = isDark ? '#a78bfa' : '#7c3aed';
+  const iconColor = isDark ? accent.iconDark : accent.iconLight;
   const iconBtnBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)';
   const iconBtnBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+
+  const resolvedViewportWidth = viewportWidth > 0 ? viewportWidth : windowWidth;
+  const effectivePeek = items.length > 1 ? PEEK_WIDTH : 0;
+  const cardWidth = Math.max(
+    220,
+    resolvedViewportWidth - HORIZONTAL_PADDING * 2 - effectivePeek
+  );
+  const snapInterval = cardWidth + CARD_GAP;
+  const maxOffset = Math.max(0, (items.length - 1) * snapInterval - effectivePeek);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  const scrollToOffset = useCallback((x: number, animated = true) => {
+    const node = carouselRef.current;
+    if (!node) return;
+    if (typeof node.scrollTo === 'function') {
+      node.scrollTo({ x, animated });
+    } else if (typeof node.getNode === 'function') {
+      node.getNode()?.scrollTo?.({ x, animated });
+    }
+  }, []);
+
+  const goToSlide = useCallback(
+    (index: number, shouldResetTimer = true) => {
+      if (items.length === 0) return;
+      const clamped = Math.max(0, Math.min(items.length - 1, index));
+      const targetX = Math.min(clamped * snapInterval, maxOffset);
+      activeIndexRef.current = clamped;
+      setActiveIndex(clamped);
+      scrollToOffset(targetX, true);
+      if (shouldResetTimer) {
+        setTimerResetTick((n) => n + 1);
+      }
+    },
+    [items.length, snapInterval, maxOffset, scrollToOffset]
+  );
+
+  // Sync scroll offset if viewport resizes
+  useEffect(() => {
+    if (items.length > 0 && activeIndexRef.current > 0) {
+      const targetX = Math.min(activeIndexRef.current * snapInterval, maxOffset);
+      scrollToOffset(targetX, false);
+    }
+  }, [snapInterval, maxOffset, items.length, scrollToOffset]);
 
   useEffect(() => {
     if (modalVisible) {
       translateY.setValue(0);
     }
-  }, [modalVisible]);
-
-  // Reset slide animation position when active index changes
-  useEffect(() => {
-    slideAnim.setValue(0);
-  }, [activeIndex]);
+  }, [modalVisible, translateY]);
 
   useEffect(() => {
     let isMounted = true;
@@ -291,9 +343,9 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
           isStoreFetchPending = true;
           const res = await fetch('https://www.cheapshark.com/api/1.0/stores', {
             headers: {
-              'Accept': 'application/json',
-              'User-Agent': 'GameDealsApp/1.0'
-            }
+              Accept: 'application/json',
+              'User-Agent': 'GameDealsApp/1.0',
+            },
           });
           if (res.ok) {
             const rawStores: CheapSharkStore[] = await res.json();
@@ -312,7 +364,9 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     };
 
     loadStoreMetadata();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -345,8 +399,8 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
       setLoadingExtended(true);
       try {
         const headers = {
-          'Accept': 'application/json',
-          'User-Agent': 'GameDealsApp/1.0'
+          Accept: 'application/json',
+          'User-Agent': 'GameDealsApp/1.0',
         };
         const rawTitle = selectedItem.title || '';
 
@@ -382,15 +436,21 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
         let steamText: string | undefined = undefined;
 
         if (gameID) {
-          const gameRes = await fetch(`https://www.cheapshark.com/api/1.0/games?id=${gameID}`, { headers });
+          const gameRes = await fetch(`https://www.cheapshark.com/api/1.0/games?id=${gameID}`, {
+            headers,
+          });
           if (gameRes.ok) {
             const gameData = await gameRes.json();
             if (Array.isArray(gameData.deals)) {
               comparisons = gameData.deals;
             }
             cheapestEver = gameData.cheapestPriceEver;
-            metacritic = gameData.info?.metacriticScore !== '0' ? gameData.info?.metacriticScore : undefined;
-            steamPercent = gameData.info?.steamRatingPercent !== '0' ? gameData.info?.steamRatingPercent : undefined;
+            metacritic =
+              gameData.info?.metacriticScore !== '0' ? gameData.info?.metacriticScore : undefined;
+            steamPercent =
+              gameData.info?.steamRatingPercent !== '0'
+                ? gameData.info?.steamRatingPercent
+                : undefined;
             steamText = gameData.info?.steamRatingText || undefined;
           }
         }
@@ -401,7 +461,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
             steamRatingPercent: steamPercent,
             steamRatingText: steamText,
             otherStores: comparisons,
-            cheapestPriceEver: cheapestEver
+            cheapestPriceEver: cheapestEver,
           });
         }
       } catch (error) {
@@ -412,7 +472,9 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     };
 
     fetchCheapSharkExtendedMetrics();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [modalVisible, selectedItem]);
 
   const handleToggleSave = async (item: FreeGiveaway) => {
@@ -441,7 +503,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
         const url = `https://www.cheapshark.com/api/1.0/deals?sortBy=DealRating&onSale=1&pageSize=5`;
         const response = await fetch(url, {
           headers: {
-            'Accept': 'application/json',
+            Accept: 'application/json',
             'User-Agent': 'GameDealsApp/1.0',
           },
         });
@@ -460,20 +522,31 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
               title: deal.title || 'Unknown Title',
               thumbnail: deal.thumb || '',
               image: deal.thumb || '',
-              description: deal.salePrice === '0.00'
-                ? t('deals.no_description', { defaultValue: 'No additional description provided.' })
-                : t('deals.carousel_description', {
-                  defaultValue: 'Score a flawless {{rating}}/10 deal index rating! Instantly pocket ${{saved}} in savings.',
-                  rating: deal.dealRating,
-                  saved: totalSaved
-                }),
+              description:
+                deal.salePrice === '0.00'
+                  ? t('deals.no_description', {
+                      defaultValue: 'No additional description provided.',
+                    })
+                  : t('deals.carousel_description', {
+                      defaultValue:
+                        'Score a flawless {{rating}}/10 deal index rating! Instantly pocket ${{saved}} in savings.',
+                      rating: deal.dealRating,
+                      saved: totalSaved,
+                    }),
               open_giveaway_url: `https://www.cheapshark.com/redirect?dealID=${deal.dealID}`,
-              worth: markdownPrice === 0 ? t('deals.free_uppercase', { defaultValue: 'FREE' }) : `$${deal.salePrice}`,
+              worth:
+                markdownPrice === 0
+                  ? t('deals.free_uppercase', { defaultValue: 'FREE' })
+                  : `$${deal.salePrice}`,
               platform: deal.storeID,
               storeID: deal.storeID,
               normalPrice: deal.normalPrice,
               salePrice: deal.salePrice,
-              savings: pctSavings.toString()
+              savings: pctSavings.toString(),
+              steamRatingPercent:
+                deal.steamRatingPercent && deal.steamRatingPercent !== '0'
+                  ? deal.steamRatingPercent
+                  : undefined,
             };
           });
           setItems(normalized);
@@ -481,17 +554,16 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
       } catch (error) {
         console.error("Couldn't compile top deals carousel context payload:", error);
       } finally {
-        loading && setLoading(false);
+        setLoading(false);
       }
     };
 
     fetchBestValueDeals();
   }, [t]);
 
-  const nextIndex = items.length > 0 ? (activeIndex === items.length - 1 ? 0 : activeIndex + 1) : 0;
-
+  // Smart auto-scroll that pauses while dragging or while the detail modal is open
   useEffect(() => {
-    if (items.length <= 1 || modalVisible || containerWidth === 0) {
+    if (items.length <= 1 || modalVisible) {
       if (autoScrollTimer.current) {
         clearInterval(autoScrollTimer.current);
         autoScrollTimer.current = null;
@@ -500,21 +572,29 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     }
 
     autoScrollTimer.current = setInterval(() => {
-      Animated.timing(slideAnim, {
-        toValue: -containerWidth,
-        duration: 450,
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) {
-          setActiveIndex((prev) => (prev === items.length - 1 ? 0 : prev + 1));
-        }
-      });
+      if (isDraggingRef.current) return;
+      const next = activeIndexRef.current >= items.length - 1 ? 0 : activeIndexRef.current + 1;
+      goToSlide(next, false);
     }, AUTOSCROLL_INTERVAL);
 
     return () => {
       if (autoScrollTimer.current) clearInterval(autoScrollTimer.current);
     };
-  }, [items, slideAnim, modalVisible, containerWidth]);
+  }, [items.length, modalVisible, timerResetTick, goToSlide]);
+
+  const syncIndexFromOffset = (offsetX: number) => {
+    if (items.length <= 1) return;
+    let nextIdx: number;
+    if (offsetX >= maxOffset - 8) {
+      nextIdx = items.length - 1;
+    } else {
+      nextIdx = Math.max(0, Math.min(items.length - 1, Math.round(offsetX / snapInterval)));
+    }
+    if (nextIdx !== activeIndexRef.current) {
+      activeIndexRef.current = nextIdx;
+      setActiveIndex(nextIdx);
+    }
+  };
 
   const handleCardPress = (item: FreeGiveaway) => {
     onDealPress?.(item);
@@ -545,17 +625,22 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
   const handleShare = async (item: FreeGiveaway) => {
     if (!item.open_giveaway_url) return;
     const storeMeta = getStoreMeta(item.storeID || item.platform);
-    const platformName = storeMeta?.name ||
-      (item.platform && !/^\d+$/.test(item.platform) ? item.platform : t('deals.store', { defaultValue: 'Digital Store' }));
+    const platformName =
+      storeMeta?.name ||
+      (item.platform && !/^\d+$/.test(item.platform)
+        ? item.platform
+        : t('deals.store', { defaultValue: 'Digital Store' }));
 
     try {
       const shareMessage = t('deals.share_message', {
         defaultValue: `🔥 Game Deal Alert: {{title}} is on sale for {{price}} (Saved {{saved}}) at {{platform}}!\nGet it here: {{url}}`,
         title: item.title,
         price: item.worth,
-        saved: item.savings ? `${item.savings}%` : `$${(parseFloat(item.normalPrice || '0') - parseFloat(item.salePrice || '0')).toFixed(2)}`,
+        saved: item.savings
+          ? `${item.savings}%`
+          : `$${(parseFloat(item.normalPrice || '0') - parseFloat(item.salePrice || '0')).toFixed(2)}`,
         platform: platformName,
-        url: item.open_giveaway_url
+        url: item.open_giveaway_url,
       });
 
       await Share.share({
@@ -579,13 +664,14 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
       onPanResponderRelease: (_, gestureState) => {
         if (gestureState.dy > 100) {
           Animated.timing(translateY, {
-            toValue: SCREEN_HEIGHT,
+            toValue: windowHeight * 0.72,
             duration: 200,
             useNativeDriver: true,
           }).start(() => {
             setModalVisible(false);
             setSelectedItem(null);
             setExtendedData(null);
+            translateY.setValue(0);
           });
         } else {
           Animated.spring(translateY, {
@@ -600,24 +686,25 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
 
   if (loading) {
     return (
-      <View className="w-full mb-6">
-        <View style={{ height: 265, backgroundColor: placeholderBg }} className="w-full rounded-2xl opacity-30 animate-pulse" />
+      <View className="mb-6">
+        <View
+          style={{ height: 272, backgroundColor: placeholderBg }}
+          className="w-full rounded-3xl opacity-30 animate-pulse"
+        />
       </View>
     );
   }
 
   if (items.length === 0) return null;
 
-  const currentDeal = items[activeIndex];
-
   const shadowStyle = Platform.select({
     ios: {
       shadowColor: '#000000',
-      shadowOffset: { width: 0, height: isDark ? 4 : 5 },
-      shadowOpacity: isDark ? 0.22 : 0.06,
-      shadowRadius: isDark ? 8 : 10
+      shadowOffset: { width: 0, height: isDark ? 4 : 6 },
+      shadowOpacity: isDark ? 0.28 : 0.09,
+      shadowRadius: isDark ? 8 : 12,
     },
-    android: { elevation: isDark ? 2 : 4 }
+    android: { elevation: isDark ? 3 : 4 },
   });
 
   const selSalePriceNum = parseFloat(selectedItem?.salePrice || '0');
@@ -625,8 +712,11 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
   const selTotalCashSaved = Math.max(0, selNormalPriceNum - selSalePriceNum).toFixed(2);
 
   const selStoreMeta = getStoreMeta(selectedItem?.storeID || selectedItem?.platform);
-  const selStoreName = selStoreMeta?.name ||
-    (selectedItem?.platform && !/^\d+$/.test(selectedItem.platform) ? selectedItem.platform : t('deals.store', { defaultValue: 'Digital Store' }));
+  const selStoreName =
+    selStoreMeta?.name ||
+    (selectedItem?.platform && !/^\d+$/.test(selectedItem.platform)
+      ? selectedItem.platform
+      : t('deals.store', { defaultValue: 'Digital Store' }));
   const selStoreIcon = selStoreMeta?.icon || null;
 
   const activeSteamPercent = extendedData?.steamRatingPercent || selectedItem?.steamRatingPercent;
@@ -641,136 +731,271 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     ? new Date(extendedData.cheapestPriceEver.date * 1000).toLocaleDateString()
     : null;
 
-  // Approximate local currency conversions (null when USD or FREE)
   const selLocalSalePrice = formatSecondary(selectedItem?.salePrice);
   const selLocalLowestPrice = lowestPriceEverVal !== null ? formatSecondary(lowestPriceEverVal) : null;
 
-  const renderCardContent = (deal: FreeGiveaway, rankIndex: number) => {
-    const storeMeta = getStoreMeta(deal.storeID || deal.platform);
-    const storeName = storeMeta?.name ||
-      (deal.platform && !/^\d+$/.test(deal.platform) ? deal.platform : t('deals.store', { defaultValue: 'Digital Store' }));
-    const storeIcon = storeMeta?.icon || null;
-    const cardLocalPrice = formatSecondary(deal.salePrice);
-
-    return (
-      <View style={{ width: containerWidth }} className="w-full">
-        <View style={{ height: CORE_BANNER_HEIGHT }} className="w-full relative bg-zinc-900 overflow-hidden">
-          <ImageBackground source={{ uri: deal.image }} className="w-full h-full" resizeMode="cover">
-            <View className="absolute inset-0 bg-black/25" />
-
-            <View className="absolute top-3 left-3 flex-row items-center gap-1.5 z-10">
-              {deal.savings && (
-                <View className="bg-purple-600 px-2.5 py-1 rounded-md shadow-sm">
-                  <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
-                    {t('deals.save_amount', { defaultValue: 'SAVE ${{amount}}', amount: deal.savings })}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <View className="absolute top-3 right-3 bg-black/75 px-2 py-1 rounded-lg border border-white/10 flex-row items-center gap-1.5 z-10">
-              {storeIcon ? (
-                <Image source={{ uri: storeIcon }} style={{ width: 16, height: 16 }} className="w-4 h-4 rounded-sm" resizeMode="contain" />
-              ) : (
-                <Shop size="14" color="#c084fc" variant="Bold" />
-              )}
-              <Text className="text-[9px] font-montBlack text-purple-300 uppercase tracking-wider">
-                {storeName}
-              </Text>
-            </View>
-          </ImageBackground>
-        </View>
-
-        <View className="p-4 space-y-2">
-          <View>
-            <ThemedText numberOfLines={1} className="font-montBlack text-base tracking-tight mb-0.5">
-              {deal.title}
-            </ThemedText>
-            <ThemedText numberOfLines={2} className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont">
-              {deal.description}
-            </ThemedText>
-          </View>
-
-          <View style={{ borderTopWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' }} className="flex-row items-center justify-between pt-2.5 mt-0.5">
-            <View className="flex-row items-center gap-1">
-              <ThemedText style={{ color: '#9333ea' }} className="text-[10px] font-montBlack uppercase tracking-widest">
-                {t('deals.titleClaim', { defaultValue: 'Claim' }).replace('.', '')}
-              </ThemedText>
-              <ArrowRight size="11" color="#9333ea" variant="Bold" />
-            </View>
-
-            <View className="items-end">
-              <View className="flex-row items-center gap-1.5">
-                {deal.normalPrice && (
-                  <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
-                    ${deal.normalPrice}
-                  </Text>
-                )}
-                <ThemedText className="text-[12px] font-montBlack text-emerald-500">
-                  {deal.worth}
-                </ThemedText>
-              </View>
-              {cardLocalPrice && (
-                <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500">
-                  {cardLocalPrice}
-                </Text>
-              )}
-            </View>
-          </View>
-        </View>
-      </View>
-    );
-  };
-
   return (
-    <View className="w-full mb-6">
-      <Pressable
-        onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
-        onPress={() => handleCardPress(currentDeal)}
-        style={[
+    <View
+      className="mb-6 -mx-4"
+      onLayout={(e) => {
+        const nextWidth = e.nativeEvent.layout.width;
+        if (Math.abs(nextWidth - viewportWidth) > 1) {
+          setViewportWidth(nextWidth);
+        }
+      }}
+    >
+      <Animated.ScrollView
+        ref={carouselRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        decelerationRate="fast"
+        snapToInterval={snapInterval}
+        snapToAlignment="start"
+        disableIntervalMomentum={true}
+        contentContainerStyle={{
+          paddingHorizontal: HORIZONTAL_PADDING,
+          paddingVertical: 4,
+        }}
+        scrollEventThrottle={16}
+        onScrollBeginDrag={() => {
+          isDraggingRef.current = true;
+        }}
+        onScrollEndDrag={(e) => {
+          const offsetX = e.nativeEvent.contentOffset.x;
+          syncIndexFromOffset(offsetX);
+          if (Platform.OS === 'web') {
+            isDraggingRef.current = false;
+            setTimerResetTick((n) => n + 1);
+          }
+        }}
+        onMomentumScrollEnd={(e) => {
+          isDraggingRef.current = false;
+          syncIndexFromOffset(e.nativeEvent.contentOffset.x);
+          setTimerResetTick((n) => n + 1);
+        }}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
           {
-            borderWidth: 1,
-            borderColor: adaptiveBorderColor,
-            backgroundColor: cardBgColor
-          },
-          shadowStyle
-        ]}
-        className="rounded-2xl overflow-hidden w-full mb-2 active:opacity-95"
+            useNativeDriver: Platform.OS !== 'web',
+            listener: (e: any) => {
+              if (Platform.OS === 'web') {
+                syncIndexFromOffset(e.nativeEvent.contentOffset.x);
+              }
+            },
+          }
+        )}
       >
-        <View style={{ width: '100%', overflow: 'hidden' }}>
-          <Animated.View
-            style={{
-              flexDirection: 'row',
-              width: containerWidth * 2,
-              transform: [{ translateX: slideAnim }]
-            }}
-          >
-            {/* Current Active Card */}
-            {renderCardContent(currentDeal, activeIndex)}
+        {items.map((deal, rankIndex) => {
+          const storeMeta = getStoreMeta(deal.storeID || deal.platform);
+          const storeName =
+            storeMeta?.name ||
+            (deal.platform && !/^\d+$/.test(deal.platform)
+              ? deal.platform
+              : t('deals.store', { defaultValue: 'Digital Store' }));
+          const storeIcon = storeMeta?.icon || null;
+          const cardLocalPrice = formatSecondary(deal.salePrice);
+          const slideImageUri = deal.image || deal.thumbnail;
+          const pctOff = deal.savings ? Math.round(parseFloat(deal.savings)) : 0;
 
-            {/* Next Card Sliding In */}
-            {items[nextIndex] && renderCardContent(items[nextIndex], nextIndex)}
-          </Animated.View>
-        </View>
-      </Pressable>
+          const inputRange = [
+            (rankIndex - 1) * snapInterval,
+            Math.min(rankIndex * snapInterval, maxOffset),
+            (rankIndex + 1) * snapInterval,
+          ];
+          const cardScale =
+            items.length > 1
+              ? scrollX.interpolate({
+                  inputRange,
+                  outputRange: [0.96, 1, 0.96],
+                  extrapolate: 'clamp',
+                })
+              : 1;
 
-      <View className="flex-row items-center justify-center gap-1.5 mt-1.5">
-        {items.map((_, dotIndex) => {
-          const isSelected = activeIndex === dotIndex;
           return (
-            <View
-              key={dotIndex}
+            <Animated.View
+              key={deal.id ?? rankIndex}
               style={{
-                width: isSelected ? 14 : 6,
-                height: 6,
-                backgroundColor: isSelected ? '#9333ea' : (isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.15)'),
-                borderRadius: 999,
+                width: cardWidth,
+                marginRight: rankIndex === items.length - 1 ? 0 : CARD_GAP,
+                transform: [{ scale: cardScale }],
               }}
-            />
+            >
+              <Pressable
+                onPress={() => handleCardPress(deal)}
+                style={[
+                  {
+                    borderWidth: 1,
+                    borderColor: adaptiveBorderColor,
+                    backgroundColor: cardBgColor,
+                  },
+                  shadowStyle,
+                ]}
+                className="rounded-3xl overflow-hidden active:opacity-95"
+              >
+                {/* Artwork Banner */}
+                <View
+                  style={{ height: CORE_BANNER_HEIGHT }}
+                  className="w-full relative bg-zinc-900 overflow-hidden"
+                >
+                  {slideImageUri ? (
+                    <Image
+                      source={{ uri: slideImageUri }}
+                      style={{ width: '100%', height: '100%' }}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View className="w-full h-full items-center justify-center bg-zinc-900">
+                      <Game size="36" color={accent.primary} variant="Broken" />
+                    </View>
+                  )}
+
+                  {/* Soft scrim so floating pills stay crisp */}
+                  <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
+                  <View
+                    pointerEvents="none"
+                    style={{ backgroundColor: 'rgba(10,10,14,0.45)', height: '42%' }}
+                    className="absolute bottom-0 inset-x-0"
+                  />
+
+                  {/* TOP LEFT RANK + DISCOUNT BADGE */}
+                  <View className="absolute top-3 left-3 flex-row items-center gap-1.5 z-10">
+                    <View className="bg-black/75 px-2.5 py-1 rounded-full border border-white/15 flex-row items-center gap-1">
+                      <Flash size="10" color="#eab308" variant="Bold" />
+                      <Text className="text-[9px] font-montBlack text-yellow-400 tracking-wider">
+                        TOP #{rankIndex + 1}
+                      </Text>
+                    </View>
+                    {pctOff > 0 && (
+                      <View
+                        style={{ backgroundColor: accent.primary }}
+                        className="px-2.5 py-1 rounded-full shadow-sm"
+                      >
+                        <Text className="text-[9px] font-montBlack text-white uppercase tracking-wider">
+                          -{pctOff}%
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* TOP RIGHT STORE BADGE */}
+                  <View className="absolute top-3 right-3 bg-black/75 px-2.5 py-1 rounded-full border border-white/15 flex-row items-center gap-1.5 z-10">
+                    {storeIcon ? (
+                      <Image
+                        source={{ uri: storeIcon }}
+                        style={{ width: 13, height: 13 }}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <Shop size="12" color={accent.iconDark} variant="Bold" />
+                    )}
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: accent.iconDark }}
+                      className="text-[9px] font-montBlack uppercase tracking-wider max-w-[96px]"
+                    >
+                      {storeName}
+                    </Text>
+                  </View>
+
+                  {/* BOTTOM RIGHT COUNTER BADGE */}
+                  <View className="absolute bottom-2.5 right-3 bg-black/70 px-2 py-0.5 rounded-full border border-white/10">
+                    <Text className="text-[9px] font-montBold text-white/90">
+                      {rankIndex + 1}/{items.length}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Card Copy & Footer */}
+                <View className="p-4">
+                  <View>
+                    <ThemedText
+                      numberOfLines={1}
+                      className="font-montBlack text-base tracking-tight mb-1"
+                    >
+                      {deal.title}
+                    </ThemedText>
+                    <ThemedText
+                      numberOfLines={2}
+                      style={{ minHeight: 34 }}
+                      className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont"
+                    >
+                      {deal.description}
+                    </ThemedText>
+                  </View>
+
+                  <View
+                    style={{
+                      borderTopWidth: 1,
+                      borderColor: isDark
+                        ? 'rgba(255,255,255,0.06)'
+                        : 'rgba(0,0,0,0.05)',
+                    }}
+                    className="flex-row items-center justify-between pt-3 mt-2.5"
+                  >
+                    <View className="flex-row items-center gap-1">
+                      <ThemedText
+                        style={{ color: accent.primary }}
+                        className="text-[10px] font-montBlack uppercase tracking-widest"
+                      >
+                        {t('deals.titleClaim', { defaultValue: 'Claim' }).replace('.', '')}
+                      </ThemedText>
+                      <ArrowRight size="11" color={accent.primary} variant="Bold" />
+                    </View>
+
+                    <View className="items-end">
+                      <View className="flex-row items-center gap-1.5">
+                        {deal.normalPrice && (
+                          <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                            ${deal.normalPrice}
+                          </Text>
+                        )}
+                        <View className="bg-emerald-500/15 px-2 py-0.5 rounded-full">
+                          <ThemedText className="text-[11px] font-montBlack text-emerald-500">
+                            {deal.worth}
+                          </ThemedText>
+                        </View>
+                      </View>
+                      {cardLocalPrice && (
+                        <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500 mt-0.5">
+                          {cardLocalPrice}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            </Animated.View>
           );
         })}
-      </View>
+      </Animated.ScrollView>
 
+      {/* Interactive Tappable Pagination Dots */}
+      {items.length > 1 && (
+        <View className="flex-row items-center justify-center gap-1.5 mt-2">
+          {items.map((_, dotIndex) => {
+            const isSelected = activeIndex === dotIndex;
+            return (
+              <Pressable
+                key={dotIndex}
+                onPress={() => goToSlide(dotIndex)}
+                hitSlop={8}
+                style={{
+                  width: isSelected ? 20 : 6,
+                  height: 6,
+                  backgroundColor: isSelected
+                    ? accent.primary
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.22)'
+                      : 'rgba(0, 0, 0, 0.16)',
+                  borderRadius: 999,
+                }}
+              />
+            );
+          })}
+        </View>
+      )}
+
+      {/* 70% HEIGHT INTERACTIVE DETAIL MODAL */}
       <Modal
         visible={modalVisible && !!selectedItem}
         animationType="slide"
@@ -784,7 +1009,14 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
         {selectedItem && (
           <View className="flex-1 justify-end">
             <Pressable
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.58)',
+              }}
               onPress={() => {
                 setModalVisible(false);
                 setSelectedItem(null);
@@ -794,28 +1026,25 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
 
             <Animated.View
               style={{
-                height: SCREEN_HEIGHT * 0.7,
-                backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+                height: windowHeight * 0.72,
+                backgroundColor: modalBgColor,
                 borderTopLeftRadius: 32,
                 borderTopRightRadius: 32,
                 overflow: 'hidden',
-                transform: [{ translateY }]
+                transform: [{ translateY }],
               }}
               className="w-full flex-col shadow-2xl"
             >
-              <View
-                {...panResponder.panHandlers}
-                className="w-full h-[35%] relative bg-zinc-950"
-              >
+              <View {...panResponder.panHandlers} className="w-full h-[34%] relative bg-zinc-950">
                 {selectedItem.image ? (
                   <Image
                     source={{ uri: selectedItem.image }}
-                    className="w-full h-full"
-                    resizeMode="cover"
+                    style={{ width: '100%', height: '100%' }}
+                    contentFit="cover"
                   />
                 ) : (
                   <View className="w-full h-full items-center justify-center bg-zinc-900">
-                    <Game size="40" color="#9333ea" variant="Broken" />
+                    <Game size="40" color={accent.primary} variant="Broken" />
                   </View>
                 )}
                 <View className="absolute inset-0 bg-black/35" />
@@ -827,13 +1056,23 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                   />
                 </View>
 
-                <View className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg border border-purple-500/30 flex-row items-center gap-2">
+                <View
+                  style={{ borderColor: accent.tintBg, borderWidth: 1 }}
+                  className="absolute bottom-3 left-4 bg-neutral-900/90 px-2.5 py-1 rounded-lg flex-row items-center gap-2"
+                >
                   {selStoreIcon ? (
-                    <Image source={{ uri: selStoreIcon }} style={{ width: 16, height: 16 }} className="w-4 h-4 rounded-sm" resizeMode="contain" />
+                    <Image
+                      source={{ uri: selStoreIcon }}
+                      style={{ width: 16, height: 16 }}
+                      contentFit="contain"
+                    />
                   ) : (
-                    <Shop size="14" color="#c084fc" variant="Bold" />
+                    <Shop size="14" color={accent.iconDark} variant="Bold" />
                   )}
-                  <Text className="text-[10px] font-montBlack text-purple-400 tracking-wider uppercase">
+                  <Text
+                    style={{ color: accent.iconDark }}
+                    className="text-[10px] font-montBlack tracking-wider uppercase"
+                  >
                     {selStoreName}
                   </Text>
                 </View>
@@ -877,13 +1116,16 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
 
                   <View className="flex-row flex-wrap gap-2 mb-4">
                     {activeSteamPercent && (
-                      <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                      >
                         <Star1 size="14" color="#eab308" variant="Outline" />
                         <ThemedText className="text-[10px] font-montBold opacity-85">
                           {t('deals.steam_rating', {
                             defaultValue: '{{percent}}% Steam Rating {{text}}',
                             percent: activeSteamPercent,
-                            text: activeSteamText ? `(${activeSteamText})` : ''
+                            text: activeSteamText ? `(${activeSteamText})` : '',
                           })}
                         </ThemedText>
                       </View>
@@ -892,12 +1134,18 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                     {activeMetacritic && (
                       <View className="bg-amber-500/20 border border-amber-500/30 px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
                         <ThemedText className="text-[10px] font-montBlack text-amber-500">
-                          {t('deals.metacritic_score', { defaultValue: 'Metacritic: {{score}}', score: activeMetacritic })}
+                          {t('deals.metacritic_score', {
+                            defaultValue: 'Metacritic: {{score}}',
+                            score: activeMetacritic,
+                          })}
                         </ThemedText>
                       </View>
                     )}
 
-                    <View style={{ backgroundColor: cardBgColor }} className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5">
+                    <View
+                      style={{ backgroundColor: cardBgColor }}
+                      className="px-2.5 py-1 rounded-xl flex-row items-center gap-1.5"
+                    >
                       <CalendarTick size="12" color={iconColor} variant="Outline" />
                       <ThemedText className="text-[10px] font-montBold opacity-85">
                         {t('deals.verified_promo', { defaultValue: 'Verified Promo' })}
@@ -911,7 +1159,10 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
 
                   {selectedItem.normalPrice && selectedItem.savings && (
                     <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-4">
-                      <ThemedText className="font-montBold text-[11px] mb-1 text-purple-500">
+                      <ThemedText
+                        style={{ color: accent.soft }}
+                        className="font-montBold text-[11px] mb-1"
+                      >
                         {t('deals.breakdown_title', { defaultValue: 'Deal Breakdown:' })}
                       </ThemedText>
                       <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
@@ -919,14 +1170,17 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                           defaultValue: `You save {{saved}} off the original retail valuation of {{original}} ({{percent}}% discount).`,
                           saved: `$${selTotalCashSaved}`,
                           original: `$${selNormalPriceNum.toFixed(2)}`,
-                          percent: selectedItem.savings
+                          percent: selectedItem.savings,
                         })}
                       </ThemedText>
                     </View>
                   )}
 
                   {lowestPriceEverVal !== null && (
-                    <View style={{ backgroundColor: cardBgColor }} className="rounded-xl p-3 mb-4 flex-row items-center justify-between border border-emerald-500/20">
+                    <View
+                      style={{ backgroundColor: cardBgColor }}
+                      className="rounded-xl p-3 mb-4 flex-row items-center justify-between border border-emerald-500/20"
+                    >
                       <View className="flex-1 pr-2">
                         <View className="flex-row items-center gap-1.5 mb-1">
                           <TrendDown size="16" color="#10b981" variant="Outline" />
@@ -934,7 +1188,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                             {t('deals.lowest_price_ever', { defaultValue: 'Lowest Price Ever' })}
                           </ThemedText>
                           {isAllTimeLow && (
-                            <View className="bg-emerald-500/20 px-1.5 py-0.2 rounded">
+                            <View className="bg-emerald-500/20 px-1.5 py-0.5 rounded">
                               <Text className="text-[8px] font-montBlack text-emerald-400 uppercase">
                                 {t('deals.all_time_low', { defaultValue: 'All-Time Low!' })}
                               </Text>
@@ -944,14 +1198,14 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                         <ThemedText className="font-mont text-[10px] leading-relaxed opacity-85">
                           {lowestPriceEverDate
                             ? t('deals.lowest_price_record', {
-                              defaultValue: 'Historical low of ${{price}} reached on {{date}}',
-                              price: lowestPriceEverVal.toFixed(2),
-                              date: lowestPriceEverDate
-                            })
+                                defaultValue: 'Historical low of ${{price}} reached on {{date}}',
+                                price: lowestPriceEverVal.toFixed(2),
+                                date: lowestPriceEverDate,
+                              })
                             : t('deals.lowest_price_nodate', {
-                              defaultValue: 'Historical low recorded at ${{price}}',
-                              price: lowestPriceEverVal.toFixed(2)
-                            })}
+                                defaultValue: 'Historical low recorded at ${{price}}',
+                                price: lowestPriceEverVal.toFixed(2),
+                              })}
                         </ThemedText>
                       </View>
                       <View className="items-end">
@@ -970,31 +1224,53 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                   {/* ENLARGED LIVE MULTI-STORE PRICE COMPARISON SECTION */}
                   <View className="mb-4">
                     <View className="flex-row items-center justify-between mb-2.5">
-                      <ThemedText className="font-montBlack text-xs uppercase tracking-wider text-purple-500">
-                        {t('deals.live_store_comparisons', { defaultValue: 'Live Store Comparisons' })}
+                      <ThemedText
+                        style={{ color: accent.soft }}
+                        className="font-montBlack text-xs uppercase tracking-wider"
+                      >
+                        {t('deals.live_store_comparisons', {
+                          defaultValue: 'Live Store Comparisons',
+                        })}
                       </ThemedText>
-                      {loadingExtended && <ActivityIndicator size="small" color="#9333ea" />}
+                      {loadingExtended && (
+                        <ActivityIndicator size="small" color={accent.primary} />
+                      )}
                     </View>
 
                     {extendedData?.otherStores && extendedData.otherStores.length > 0 ? (
-                      <View style={{ backgroundColor: cardBgColor }} className="rounded-2xl p-3 gap-3 border border-white/5">
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="rounded-2xl p-3 gap-3 border border-white/5"
+                      >
                         {extendedData.otherStores.map((comp) => {
                           const compStoreInfo = getStoreMeta(comp.storeID);
-                          const compStoreName = compStoreInfo?.name || t('deals.store', { defaultValue: 'Digital Store' });
+                          const compStoreName =
+                            compStoreInfo?.name ||
+                            t('deals.store', { defaultValue: 'Digital Store' });
                           const compIcon = compStoreInfo?.icon || null;
                           const compPriceNum = parseFloat(comp.price || '0');
                           const isCheapestStore = compPriceNum <= selSalePriceNum;
                           const compLocalPrice = formatSecondary(compPriceNum);
 
                           return (
-                            <View key={comp.dealID} className="flex-row items-center justify-between py-2.5 px-3 rounded-xl bg-black/10">
+                            <View
+                              key={comp.dealID}
+                              className="flex-row items-center justify-between py-2.5 px-3 rounded-xl bg-black/10"
+                            >
                               <View className="flex-row items-center gap-2.5 flex-1 pr-2">
                                 {compIcon ? (
-                                  <Image source={{ uri: compIcon }} style={{ width: 20, height: 20 }} className="w-5 h-5 rounded-sm" resizeMode="contain" />
+                                  <Image
+                                    source={{ uri: compIcon }}
+                                    style={{ width: 20, height: 20, borderRadius: 4 }}
+                                    contentFit="contain"
+                                  />
                                 ) : (
                                   <Shop size="18" color={iconColor} variant="Outline" />
                                 )}
-                                <ThemedText className="font-montBold text-xs flex-shrink" numberOfLines={1}>
+                                <ThemedText
+                                  className="font-montBold text-xs flex-shrink"
+                                  numberOfLines={1}
+                                >
                                   {compStoreName}
                                 </ThemedText>
                                 {isCheapestStore && (
@@ -1018,11 +1294,23 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                                   )}
                                 </View>
                                 <Pressable
-                                  onPress={() => handleOpenDealLink(`https://www.cheapshark.com/redirect?dealID=${comp.dealID}`)}
+                                  onPress={() =>
+                                    handleOpenDealLink(
+                                      `https://www.cheapshark.com/redirect?dealID=${comp.dealID}`
+                                    )
+                                  }
                                   hitSlop={6}
-                                  className="bg-purple-600/20 px-3.5 py-1.5 rounded-lg border border-purple-500/30 active:opacity-60"
+                                  style={{
+                                    backgroundColor: accent.tintBg,
+                                    borderColor: accent.primary,
+                                    borderWidth: 1,
+                                  }}
+                                  className="px-3.5 py-1.5 rounded-lg active:opacity-60"
                                 >
-                                  <Text className="text-[11px] font-montBold text-purple-400">
+                                  <Text
+                                    style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                                    className="text-[11px] font-montBold"
+                                  >
                                     {t('deals.view', { defaultValue: 'View' })}
                                   </Text>
                                 </Pressable>
@@ -1040,7 +1328,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                     borderTopWidth: 1,
                     borderColor: adaptiveBorderColor,
                     paddingBottom: Platform.OS === 'ios' ? 30 : 15,
-                    backgroundColor: isDark ? '#1e1e24' : '#ffffff'
+                    backgroundColor: modalBgColor,
                   }}
                   className="flex-row items-center gap-3 px-5 pt-3.5"
                 >
@@ -1049,7 +1337,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                       isSaved={localIsSaved}
                       onToggle={() => handleToggleSave(selectedItem)}
                       cardBgColor={cardBgColor}
-                      isDark={isDark}
+                      inactiveColor={iconColor}
                     />
 
                     <Pressable
@@ -1058,14 +1346,14 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                       style={{ backgroundColor: iconBtnBg, borderColor: iconBtnBorder }}
                       className="p-2.5 rounded-xl border active:opacity-60"
                     >
-                      <ShareIcon size="16" color={isDark ? "#a78bfa" : "#7c3aed"} variant="Outline" />
+                      <ShareIcon size="16" color={iconColor} variant="Outline" />
                     </Pressable>
                   </View>
 
                   <Pressable
                     onPress={() => handleOpenDealLink()}
-                    style={{ backgroundColor: '#9333ea' }}
-                    className="flex-1 h-11 rounded-full flex-row items-center justify-center gap-2 active:opacity-85 shadow-lg shadow-purple-500/20"
+                    style={{ backgroundColor: accent.primary }}
+                    className="flex-1 h-11 rounded-full flex-row items-center justify-center gap-2 active:opacity-85 shadow-lg"
                   >
                     <Gift size="16" color="#ffffff" variant="Broken" />
                     <ThemedText className="text-white font-montBlack text-xs uppercase tracking-wider">

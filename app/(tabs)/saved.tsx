@@ -13,22 +13,20 @@ import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import notifee, { TriggerType, AndroidImportance } from '@notifee/react-native';
 import * as Haptics from 'expo-haptics';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
 import Sun1 from 'iconsax-react-nativejs/dist/cjs/Sun1';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
 import Trash from 'iconsax-react-nativejs/dist/cjs/Trash';
-import Element3 from 'iconsax-react-nativejs/dist/cjs/Element3';
-import RowVertical from 'iconsax-react-nativejs/dist/cjs/RowVertical';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import ArchiveBook from 'iconsax-react-nativejs/dist/cjs/ArchiveBook';
 import TimerStart from 'iconsax-react-nativejs/dist/cjs/TimerStart';
 import TickCircle from 'iconsax-react-nativejs/dist/cjs/TickCircle';
 import Refresh2 from 'iconsax-react-nativejs/dist/cjs/Refresh2';
 import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
+import ArrowRight2 from 'iconsax-react-nativejs/dist/cjs/ArrowRight2';
 
-import DealItem from '@/components/custom/DealItem';
+import DealItem, { DealCardVariant } from '@/components/custom/DealItem';
 import GiveawayItem from '@/components/custom/GiveawayItem';
 import Button from '@/components/custom/Button';
 import { ThemedText } from '@/components/ThemedText';
@@ -51,10 +49,29 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
+type LibraryCardVariant = DealCardVariant;
+
 const LAYOUT_STORAGE_KEY = '@saved_items_layout_variant';
+const LAYOUT_ORDER: LibraryCardVariant[] = ['poster', 'normal', 'compact', 'minimal'];
+const LAYOUT_LABELS: Record<LibraryCardVariant, string> = {
+  poster: 'Poster',
+  normal: 'Normal',
+  compact: 'Compact',
+  minimal: 'Minimal',
+};
+
+// Lazy-load Notifee so Web previews never crash on native-only module imports
+function getNotifeeModule(): any | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    return require('@notifee/react-native');
+  } catch {
+    return null;
+  }
+}
 
 const FILTER_OPTIONS = [
-  { id: 'all', key: 'giveaways.platforms.all', label: 'All Saved', icon: ArchiveBook, iconUri: null },
+  { id: 'all', key: 'giveaways.platforms.all', label: 'All', icon: ArchiveBook, iconUri: null },
   { id: 'pc', key: 'giveaways.platforms.pc', label: 'PC', icon: Shop, iconUri: 'https://www.svgrepo.com/show/382713/windows-applications.svg' },
   { id: 'steam', key: 'giveaways.platforms.steam', label: 'Steam', icon: Shop, iconUri: 'https://www.svgrepo.com/show/452107/steam.svg' },
   { id: 'epic-games-store', key: 'giveaways.platforms.epic', label: 'Epic', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/24.png' },
@@ -69,11 +86,9 @@ const FILTER_OPTIONS = [
   { id: 'drm-free', key: 'giveaways.platforms.drmFree', label: 'DRM-Free', icon: Shop, iconUri: 'https://www.svgrepo.com/show/477064/unlock.svg' },
   { id: 'itchio', key: 'giveaways.platforms.itchio', label: 'itch.io', icon: Shop, iconUri: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
 
-  // CheapShark Store ID Filters
-  { id: '1', key: 'deals.stores.steam', label: 'Steam', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/0.png' },
+  // Additional CheapShark Store ID Filters (Steam/GOG/Epic deduplicated via slug mapping below)
   { id: '2', key: 'deals.stores.gamersgate', label: 'GamersGate', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/1.png' },
   { id: '3', key: 'deals.stores.gmg', label: 'GreenManGaming', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/2.png' },
-  { id: '7', key: 'deals.stores.gog', label: 'GOG', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/6.png' },
   { id: '8', key: 'deals.stores.humble', label: 'Humble Store', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/7.png' },
   { id: '11', key: 'deals.stores.macgamestore', label: 'MacGamestore', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/10.png' },
   { id: '13', key: 'deals.stores.ubisoft', label: 'Ubisoft Store', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/12.png' },
@@ -81,7 +96,6 @@ const FILTER_OPTIONS = [
   { id: '21', key: 'deals.stores.wingamestore', label: 'WinGameStore', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/20.png' },
   { id: '23', key: 'deals.stores.gamebillet', label: 'GameBillet', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/22.png' },
   { id: '24', key: 'deals.stores.voidu', label: 'Voidu', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/23.png' },
-  { id: '25', key: 'deals.stores.epic', label: 'Epic Games Store', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/24.png' },
   { id: '27', key: 'deals.stores.gamesplanet', label: 'Gamesplanet', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/26.png' },
   { id: '28', key: 'deals.stores.gamesload', label: 'Gamesload', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/27.png' },
   { id: '29', key: 'deals.stores.2game', label: '2Game', icon: Shop, iconUri: 'https://www.cheapshark.com/img/stores/icons/28.png' },
@@ -104,8 +118,8 @@ const STORE_ID_TO_PLATFORM_KEYWORDS: Record<string, string[]> = {
 };
 
 const PLATFORM_SLUG_TO_STORE_IDS: Record<string, string[]> = {
-  'steam': ['1'],
-  'gog': ['7'],
+  steam: ['1'],
+  gog: ['7'],
   'epic-games-store': ['25'],
 };
 
@@ -125,94 +139,294 @@ const triggerHaptic = (type: 'light' | 'medium' | 'success' | 'warning' = 'light
   }
 };
 
+function LayoutGlyph({ variant, color }: { variant: LibraryCardVariant; color: string }) {
+  if (variant === 'poster') {
+    return (
+      <View
+        style={{
+          width: 15,
+          height: 15,
+          borderRadius: 4,
+          borderWidth: 1.6,
+          borderColor: color,
+          justifyContent: 'flex-end',
+          padding: 2,
+        }}
+      >
+        <View style={{ height: 2, width: '78%', borderRadius: 1, backgroundColor: color, marginBottom: 1.5 }} />
+        <View style={{ height: 2, width: '48%', borderRadius: 1, backgroundColor: color }} />
+      </View>
+    );
+  }
+
+  if (variant === 'normal') {
+    return (
+      <View style={{ width: 15, height: 15, justifyContent: 'space-between' }}>
+        <View style={{ height: 8.5, borderRadius: 2.5, borderWidth: 1.5, borderColor: color }} />
+        <View style={{ height: 2, width: '92%', borderRadius: 1, backgroundColor: color }} />
+        <View style={{ height: 2, width: '60%', borderRadius: 1, backgroundColor: color }} />
+      </View>
+    );
+  }
+
+  if (variant === 'compact') {
+    return (
+      <View style={{ width: 15, height: 15, justifyContent: 'space-between' }}>
+        {[0, 1].map((row) => (
+          <View key={row} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <View style={{ width: 6, height: 6, borderRadius: 1.5, borderWidth: 1.4, borderColor: color }} />
+            <View style={{ flex: 1, gap: 1.5 }}>
+              <View style={{ height: 1.6, borderRadius: 1, backgroundColor: color }} />
+              <View style={{ height: 1.6, width: '65%', borderRadius: 1, backgroundColor: color }} />
+            </View>
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ width: 15, height: 15, justifyContent: 'space-between', paddingVertical: 1 }}>
+      {[0, 1, 2].map((row) => (
+        <View
+          key={row}
+          style={{
+            height: 2.2,
+            borderRadius: 1.5,
+            backgroundColor: color,
+            width: row === 2 ? '68%' : '100%',
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+function LibrarySummarySkeleton({
+  isDark,
+  cardBgColor,
+  adaptiveBorderColor,
+  accentTint,
+}: {
+  isDark: boolean;
+  cardBgColor: string;
+  adaptiveBorderColor: string;
+  accentTint: string;
+}) {
+  const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+  const greenShimmer = isDark ? 'rgba(34, 197, 94, 0.25)' : 'rgba(34, 197, 94, 0.2)';
+  const dividerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
+
+  return (
+    <View
+      style={{
+        backgroundColor: cardBgColor,
+        borderWidth: 1,
+        borderColor: adaptiveBorderColor,
+      }}
+      className="rounded-2xl px-3.5 py-3 mb-4 opacity-80"
+    >
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="flex-row items-center flex-1">
+          <View className="pr-3">
+            <View className="w-10 h-4 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
+            <View className="w-14 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
+          </View>
+
+          <View style={{ width: 1, height: 26, backgroundColor: dividerBg }} />
+
+          <View className="pl-3">
+            <View className="w-16 h-4 rounded mb-1.5" style={{ backgroundColor: greenShimmer }} />
+            <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
+          </View>
+        </View>
+
+        <View className="w-24 h-7 rounded-full" style={{ backgroundColor: accentTint }} />
+      </View>
+    </View>
+  );
+}
+
 function CardListSkeleton({
   isDark,
   cardBgColor,
   adaptiveBorderColor,
+  accentTint,
   variant,
 }: {
   isDark: boolean;
   cardBgColor: string;
   adaptiveBorderColor: string;
-  variant: 'normal' | 'compact';
+  accentTint: string;
+  variant: LibraryCardVariant;
 }) {
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const borderLine = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
   const buttons = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-  const mockItems = [1, 2, 3, 4, 5];
+  const mockItems = [1, 2, 3, 4];
 
   return (
     <View className="w-full">
-      {mockItems.map((item) => (
-        <View
-          key={item}
-          style={{
-            borderWidth: 1,
-            borderColor: adaptiveBorderColor,
-            backgroundColor: cardBgColor,
-          }}
-          className="rounded-2xl overflow-hidden w-full mb-4 opacity-80"
-        >
-          {variant === 'normal' ? (
-            <View>
-              <View style={{ height: 150, backgroundColor: shimmerBg }} className="w-full relative justify-between p-3">
-                <View className="flex-row justify-between items-center w-full">
-                  <View className="w-16 h-5 rounded-md" style={{ backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)' }} />
-                  <View className="w-20 h-6 rounded-xl items-center justify-center" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-                </View>
+      {mockItems.map((item) => {
+        if (variant === 'poster') {
+          return (
+            <View
+              key={item}
+              style={{
+                height: 238,
+                borderRadius: 24,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                backgroundColor: cardBgColor,
+              }}
+              className="w-full mb-4 p-3.5 justify-between overflow-hidden opacity-80"
+            >
+              <View className="flex-row items-center justify-between">
+                <View className="w-24 h-6 rounded-full" style={{ backgroundColor: shimmerBg }} />
+                <View className="w-16 h-6 rounded-full" style={{ backgroundColor: accentTint }} />
               </View>
 
-              <View className="p-4">
-                <View className="w-3/4 h-4.5 rounded-md mb-2" style={{ backgroundColor: shimmerBg }} />
-                <View className="w-full h-3 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
-                <View className="w-1/2 h-3 rounded mb-3" style={{ backgroundColor: shimmerBg }} />
-
+              <View>
+                <View className="w-20 h-2.5 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
+                <View className="w-4/5 h-5 rounded-md mb-3" style={{ backgroundColor: shimmerBg }} />
                 <View
                   style={{ borderTopWidth: 1, borderColor: borderLine }}
-                  className="flex-row items-center justify-between pt-3 mt-1"
+                  className="flex-row items-center justify-between pt-2.5"
                 >
-                  <View className="flex-row gap-2">
-                    <View className="w-24 h-6 rounded-md" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-                    <View className="w-6 h-6 rounded-md" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-                  </View>
-
-                  <View className="flex-row gap-2">
-                    <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
-                    <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
-                    <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                  <View
+                    className="w-20 h-5 rounded-md"
+                    style={{ backgroundColor: 'rgba(34, 197, 94, 0.2)' }}
+                  />
+                  <View className="flex-row items-center gap-1.5">
+                    <View className="w-9 h-9 rounded-full" style={{ backgroundColor: buttons }} />
+                    <View className="w-9 h-9 rounded-full" style={{ backgroundColor: buttons }} />
+                    <View className="w-20 h-9 rounded-full" style={{ backgroundColor: accentTint }} />
                   </View>
                 </View>
               </View>
             </View>
-          ) : (
-            <View className="p-3 flex-row items-center">
-              <View
-                style={{ width: 84, height: 84, backgroundColor: shimmerBg }}
-                className="rounded-xl shrink-0 mr-3 relative justify-between p-1.5"
-              >
-                <View className="w-5 h-5 rounded-lg" style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)' }} />
-                <View className="w-14 h-3 rounded-sm" style={{ backgroundColor: isDark ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.2)' }} />
-              </View>
+          );
+        }
 
-              <View className="flex-1 justify-between h-20 py-0.5">
+        if (variant === 'minimal') {
+          return (
+            <View
+              key={item}
+              style={{
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.02)',
+              }}
+              className="rounded-2xl overflow-hidden w-full mb-4 p-2.5 flex-row gap-3 opacity-80"
+            >
+              <View className="w-24 h-24 rounded-xl shrink-0" style={{ backgroundColor: shimmerBg }} />
+              <View className="flex-1 justify-between py-0.5">
                 <View>
-                  <View className="w-5/6 h-4 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
-                  <View className="w-2/5 h-3 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                  <View className="w-4/5 h-3.5 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
+                  <View className="w-full h-2.5 rounded mb-1" style={{ backgroundColor: shimmerBg }} />
+                  <View className="w-3/5 h-2.5 rounded" style={{ backgroundColor: shimmerBg }} />
                 </View>
-
-                <View className="flex-row items-center justify-between mt-auto">
+                <View className="flex-row items-center justify-between mt-1">
                   <View className="w-16 h-3 rounded" style={{ backgroundColor: shimmerBg }} />
-                  <View className="flex-row items-center gap-2">
-                    <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttons }} />
-                    <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttons }} />
-                    <View className="w-7 h-7 rounded-lg items-center justify-center" style={{ backgroundColor: buttons }} />
+                  <View className="flex-row gap-1.5">
+                    <View className="w-6 h-6 rounded-lg" style={{ backgroundColor: buttons }} />
+                    <View className="w-6 h-6 rounded-lg" style={{ backgroundColor: buttons }} />
                   </View>
                 </View>
               </View>
             </View>
-          )}
-        </View>
-      ))}
+          );
+        }
+
+        return (
+          <View
+            key={item}
+            style={{
+              borderWidth: 1,
+              borderColor: adaptiveBorderColor,
+              backgroundColor: cardBgColor,
+            }}
+            className="rounded-2xl overflow-hidden w-full mb-4 opacity-80"
+          >
+            {variant === 'normal' ? (
+              <View>
+                <View
+                  style={{ height: 150, backgroundColor: shimmerBg }}
+                  className="w-full relative justify-between p-3"
+                >
+                  <View className="flex-row justify-between items-center w-full">
+                    <View
+                      className="w-16 h-5 rounded-md"
+                      style={{
+                        backgroundColor: isDark
+                          ? 'rgba(255, 255, 255, 0.12)'
+                          : 'rgba(0, 0, 0, 0.08)',
+                      }}
+                    />
+                    <View
+                      className="w-20 h-6 rounded-xl items-center justify-center"
+                      style={{ backgroundColor: accentTint }}
+                    />
+                  </View>
+                </View>
+
+                <View className="p-4">
+                  <View className="w-3/4 h-4 rounded-md mb-2" style={{ backgroundColor: shimmerBg }} />
+                  <View className="w-full h-3 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
+                  <View className="w-1/2 h-3 rounded mb-3" style={{ backgroundColor: shimmerBg }} />
+
+                  <View
+                    style={{ borderTopWidth: 1, borderColor: borderLine }}
+                    className="flex-row items-center justify-between pt-3 mt-1"
+                  >
+                    <View className="flex-row gap-2">
+                      <View className="w-24 h-6 rounded-md" style={{ backgroundColor: accentTint }} />
+                      <View className="w-6 h-6 rounded-md" style={{ backgroundColor: accentTint }} />
+                    </View>
+
+                    <View className="flex-row gap-2">
+                      <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                      <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                      <View className="w-6 h-6 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                    </View>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View className="p-3 flex-row items-center">
+                <View
+                  style={{ width: 84, height: 84, backgroundColor: shimmerBg }}
+                  className="rounded-xl shrink-0 mr-3 relative justify-between p-1.5"
+                >
+                  <View
+                    className="w-5 h-5 rounded-lg"
+                    style={{
+                      backgroundColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)',
+                    }}
+                  />
+                  <View className="w-14 h-3 rounded-sm" style={{ backgroundColor: accentTint }} />
+                </View>
+
+                <View className="flex-1 justify-between h-20 py-0.5">
+                  <View>
+                    <View className="w-5/6 h-4 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
+                    <View className="w-2/5 h-3 rounded-md" style={{ backgroundColor: shimmerBg }} />
+                  </View>
+
+                  <View className="flex-row items-center justify-between mt-auto">
+                    <View className="w-16 h-3 rounded" style={{ backgroundColor: shimmerBg }} />
+                    <View className="flex-row items-center gap-2">
+                      <View className="w-7 h-7 rounded-lg" style={{ backgroundColor: buttons }} />
+                      <View className="w-7 h-7 rounded-lg" style={{ backgroundColor: buttons }} />
+                      <View className="w-7 h-7 rounded-lg" style={{ backgroundColor: buttons }} />
+                    </View>
+                  </View>
+                </View>
+              </View>
+            )}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -222,31 +436,35 @@ export default function SavedItemsScreen() {
   const { t } = useTranslation();
   const { formatSecondary } = useCurrency();
   const scrollRef = useRef<ScrollView>(null);
+  const layoutToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'saved' | 'claimed'>('saved');
   const [savedGiveaways, setSavedGiveaways] = useState<any[]>([]);
   const [claimedGames, setClaimedGames] = useState<ClaimedGame[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
-  const [layoutVariant, setLayoutVariant] = useState<'normal' | 'compact'>('compact');
+  const [layoutVariant, setLayoutVariant] = useState<LibraryCardVariant>('poster');
+  const [layoutToast, setLayoutToast] = useState<string | null>(null);
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const backgroundColor = useThemeColor({}, 'background');
-  const { themeMode, toggleTheme, amoledEnabled } = useCustomTheme();
+  const { themeMode, toggleTheme, amoledEnabled, accent } = useCustomTheme();
 
   const isDark = themeMode === 'dark';
   const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#2c2c35') : '#f1f2f6';
-  const modalOverlayColor = isDark ? 'rgba(0, 0, 0, 0.7)' : 'rgba(0, 0, 0, 0.5)';
-  const adaptiveBorderColor = isDark ? '#3a3a45' : '#e4e4e7';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
+  const modalOverlayColor = isDark ? 'rgba(0, 0, 0, 0.72)' : 'rgba(0, 0, 0, 0.54)';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#e4e4e7';
+  const urgencyColor = isDark ? '#fb7185' : '#e11d48';
 
   // Load Layout Preference from AsyncStorage
   useEffect(() => {
     const loadStoredPreferences = async () => {
       try {
         const savedLayout = await AsyncStorage.getItem(LAYOUT_STORAGE_KEY);
-        if (savedLayout === 'normal' || savedLayout === 'compact') {
-          setLayoutVariant(savedLayout);
+        if (savedLayout && LAYOUT_ORDER.includes(savedLayout as LibraryCardVariant)) {
+          setLayoutVariant(savedLayout as LibraryCardVariant);
         }
       } catch (error) {
         console.error('Failed to load local storage configurations:', error);
@@ -254,6 +472,10 @@ export default function SavedItemsScreen() {
     };
 
     loadStoredPreferences();
+
+    return () => {
+      if (layoutToastTimerRef.current) clearTimeout(layoutToastTimerRef.current);
+    };
   }, []);
 
   const parseEndDate = useCallback((giveaway: any): Date | null => {
@@ -276,65 +498,75 @@ export default function SavedItemsScreen() {
     [parseEndDate]
   );
 
-  const scheduleExpirationReminders = async (giveaways: any[]) => {
-    try {
-      await notifee.requestPermission();
-      const channelId = await notifee.createChannel({
-        id: 'giveaway_reminders',
-        name: 'Giveaway Reminders',
-        importance: AndroidImportance.HIGH,
-      });
+  const scheduleExpirationReminders = useCallback(
+    async (giveaways: any[]) => {
+      const notifeeMod = getNotifeeModule();
+      if (!notifeeMod) return;
+      const notifee = notifeeMod.default;
+      const { TriggerType, AndroidImportance } = notifeeMod;
 
-      const trackedRaw = await AsyncStorage.getItem('scheduled_reminder_ids');
-      const trackedIds: Record<string | number, boolean> = trackedRaw ? JSON.parse(trackedRaw) : {};
+      try {
+        await notifee.requestPermission();
+        const channelId = await notifee.createChannel({
+          id: 'giveaway_reminders',
+          name: 'Giveaway Reminders',
+          importance: AndroidImportance.HIGH,
+        });
 
-      const now = Date.now();
-      const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+        const trackedRaw = await AsyncStorage.getItem('scheduled_reminder_ids');
+        const trackedIds: Record<string | number, boolean> = trackedRaw
+          ? JSON.parse(trackedRaw)
+          : {};
 
-      for (const item of giveaways) {
-        const endDate = parseEndDate(item);
-        if (!endDate) continue;
+        const now = Date.now();
+        const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
-        const expiryTimeMs = endDate.getTime();
-        const timeRemaining = expiryTimeMs - now;
+        for (const item of giveaways) {
+          const endDate = parseEndDate(item);
+          if (!endDate) continue;
 
-        if (timeRemaining <= 0 || trackedIds[item.id]) continue;
+          const expiryTimeMs = endDate.getTime();
+          const timeRemaining = expiryTimeMs - now;
 
-        const gameTitle = item.title || item.name || 'Your saved game';
-        const notificationId = `giveaway_${item.id}`;
-        const reminderTriggerTime = expiryTimeMs - ONE_DAY_MS;
+          if (timeRemaining <= 0 || trackedIds[item.id]) continue;
 
-        if (timeRemaining > ONE_DAY_MS) {
-          await notifee.createTriggerNotification(
-            {
+          const gameTitle = item.title || item.name || 'Your saved game';
+          const notificationId = `giveaway_${item.id}`;
+          const reminderTriggerTime = expiryTimeMs - ONE_DAY_MS;
+
+          if (timeRemaining > ONE_DAY_MS) {
+            await notifee.createTriggerNotification(
+              {
+                id: notificationId,
+                title: '⏰ 1 Day Left to Redeem!',
+                body: `Don't miss out! "${gameTitle}" giveaway expires tomorrow.`,
+                android: { channelId, pressAction: { id: 'default' } },
+                data: { giveawayId: String(item.id) },
+              },
+              { type: TriggerType.TIMESTAMP, timestamp: reminderTriggerTime }
+            );
+            trackedIds[item.id] = true;
+          } else if (timeRemaining <= ONE_DAY_MS && timeRemaining > 0) {
+            await notifee.displayNotification({
               id: notificationId,
-              title: '⏰ 1 Day Left to Redeem!',
-              body: `Don't miss out! "${gameTitle}" giveaway expires tomorrow.`,
+              title: 'Less than 24 Hours Left!',
+              body: `Hurry! "${gameTitle}" expires soon. Redeem it before it's gone!`,
               android: { channelId, pressAction: { id: 'default' } },
               data: { giveawayId: String(item.id) },
-            },
-            { type: TriggerType.TIMESTAMP, timestamp: reminderTriggerTime }
-          );
-          trackedIds[item.id] = true;
-        } else if (timeRemaining <= ONE_DAY_MS && timeRemaining > 0) {
-          await notifee.displayNotification({
-            id: notificationId,
-            title: 'Less than 24 Hours Left!',
-            body: `Hurry! "${gameTitle}" expires soon. Redeem it before it's gone!`,
-            android: { channelId, pressAction: { id: 'default' } },
-            data: { giveawayId: String(item.id) },
-          });
-          trackedIds[item.id] = true;
+            });
+            trackedIds[item.id] = true;
+          }
         }
+
+        await AsyncStorage.setItem('scheduled_reminder_ids', JSON.stringify(trackedIds));
+      } catch (error) {
+        console.error('Failed to schedule Notifee reminders:', error);
       }
+    },
+    [parseEndDate]
+  );
 
-      await AsyncStorage.setItem('scheduled_reminder_ids', JSON.stringify(trackedIds));
-    } catch (error) {
-      console.error('Failed to schedule Notifee reminders:', error);
-    }
-  };
-
-  const loadLibrary = async () => {
+  const loadLibrary = useCallback(async () => {
     try {
       const [storedSaved, storedClaimed] = await Promise.all([
         AsyncStorage.getItem('saved_giveaways'),
@@ -355,40 +587,76 @@ export default function SavedItemsScreen() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [scheduleExpirationReminders]);
 
   useFocusEffect(
     useCallback(() => {
       loadLibrary();
-    }, [])
+    }, [loadLibrary])
   );
 
-  // Matches an item against the active platform/store chip
+  const itemMatchesFilterId = useCallback((item: any, filterId: string) => {
+    if (filterId === 'all') return true;
+
+    const itemStoreID = String(item.storeID || '').trim();
+    const itemPlatformStr = String(item.platform || item.platforms || '').toLowerCase();
+
+    if (itemStoreID && itemStoreID === filterId) return true;
+    if (itemPlatformStr && itemPlatformStr.includes(filterId.toLowerCase())) return true;
+
+    const storeKeywords = STORE_ID_TO_PLATFORM_KEYWORDS[filterId];
+    if (storeKeywords && storeKeywords.some((kw) => itemPlatformStr.includes(kw))) return true;
+
+    const mappedStoreIDs = PLATFORM_SLUG_TO_STORE_IDS[filterId];
+    if (mappedStoreIDs && mappedStoreIDs.includes(itemStoreID)) return true;
+
+    return false;
+  }, []);
+
   const matchesFilter = useCallback(
-    (item: any) => {
-      if (selectedFilter === 'all') return true;
-
-      const itemStoreID = String(item.storeID || '').trim();
-      const itemPlatformStr = String(item.platform || item.platforms || '').toLowerCase();
-
-      if (itemStoreID && itemStoreID === selectedFilter) return true;
-      if (itemPlatformStr && itemPlatformStr.includes(selectedFilter.toLowerCase())) return true;
-
-      const storeKeywords = STORE_ID_TO_PLATFORM_KEYWORDS[selectedFilter];
-      if (storeKeywords && storeKeywords.some((kw) => itemPlatformStr.includes(kw))) return true;
-
-      const mappedStoreIDs = PLATFORM_SLUG_TO_STORE_IDS[selectedFilter];
-      if (mappedStoreIDs && mappedStoreIDs.includes(itemStoreID)) return true;
-
-      return false;
-    },
-    [selectedFilter]
+    (item: any) => itemMatchesFilterId(item, selectedFilter),
+    [itemMatchesFilterId, selectedFilter]
   );
+
+  const activeItems = activeTab === 'saved' ? savedGiveaways : claimedGames;
+
+  // Smart filter bar: only display 'All' + platforms/stores present in the user's current list
+  const availableFilters = useMemo(() => {
+    return FILTER_OPTIONS.filter((opt) => {
+      if (opt.id === 'all' || opt.id === selectedFilter) return true;
+      return activeItems.some((item) => itemMatchesFilterId(item, opt.id));
+    });
+  }, [activeItems, selectedFilter, itemMatchesFilterId]);
 
   const expiredItems = useMemo(
     () => savedGiveaways.filter((item) => isItemExpired(item)),
     [savedGiveaways, isItemExpired]
   );
+
+  const savedSummary = useMemo(() => {
+    let pendingValueUsd = 0;
+    let expiringSoon = 0;
+    const nowMs = Date.now();
+    const fortyEightHoursMs = 48 * 60 * 60 * 1000;
+
+    savedGiveaways.forEach((item) => {
+      pendingValueUsd += calculateItemSavingsUsd(item);
+
+      const endDate = parseEndDate(item);
+      if (endDate) {
+        const diff = endDate.getTime() - nowMs;
+        if (diff > 0 && diff <= fortyEightHoursMs) {
+          expiringSoon += 1;
+        }
+      }
+    });
+
+    return {
+      pinnedCount: savedGiveaways.length,
+      pendingValueUsd,
+      expiringSoon,
+    };
+  }, [savedGiveaways, parseEndDate]);
 
   const filteredGiveaways = useMemo(
     () => savedGiveaways.filter(matchesFilter),
@@ -405,6 +673,7 @@ export default function SavedItemsScreen() {
     [claimedGames]
   );
 
+  const localPendingValue = formatSecondary(savedSummary.pendingValueUsd);
   const localLifetimeSavings = formatSecondary(lifetimeSavingsUsd);
 
   const handleCleanUpExpired = async () => {
@@ -413,17 +682,20 @@ export default function SavedItemsScreen() {
     triggerHaptic('success');
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 
-    const activeItems = savedGiveaways.filter((item) => !isItemExpired(item));
-    setSavedGiveaways(activeItems);
+    const remainingActive = savedGiveaways.filter((item) => !isItemExpired(item));
+    setSavedGiveaways(remainingActive);
 
     try {
-      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(activeItems));
-      await Promise.all(
-        expiredItems.map((item) => {
-          const id = item.id || item.dealID;
-          return notifee.cancelNotification(`giveaway_${id}`).catch(() => {});
-        })
-      );
+      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(remainingActive));
+      const notifee = getNotifeeModule()?.default;
+      if (notifee) {
+        await Promise.all(
+          expiredItems.map((item) => {
+            const id = item.id || item.dealID;
+            return notifee.cancelNotification(`giveaway_${id}`).catch(() => {});
+          })
+        );
+      }
     } catch (error) {
       console.error('Failed to prune expired giveaways:', error);
     }
@@ -438,7 +710,10 @@ export default function SavedItemsScreen() {
       const result = await markItemAsClaimed({ ...item, id: itemId });
       setSavedGiveaways(result.saved);
       setClaimedGames(result.claimed);
-      await notifee.cancelNotification(`giveaway_${itemId}`).catch(() => {});
+      const notifee = getNotifeeModule()?.default;
+      if (notifee) {
+        await notifee.cancelNotification(`giveaway_${itemId}`).catch(() => {});
+      }
     } catch (error) {
       console.error('Failed to mark item as claimed:', error);
     }
@@ -472,8 +747,13 @@ export default function SavedItemsScreen() {
   const handleLayoutVariantToggle = async () => {
     triggerHaptic('light');
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    const nextVariant: 'compact' | 'normal' = layoutVariant === 'normal' ? 'compact' : 'normal';
+    const currentIndex = LAYOUT_ORDER.indexOf(layoutVariant);
+    const nextVariant = LAYOUT_ORDER[(currentIndex + 1) % LAYOUT_ORDER.length];
     setLayoutVariant(nextVariant);
+
+    setLayoutToast(LAYOUT_LABELS[nextVariant]);
+    if (layoutToastTimerRef.current) clearTimeout(layoutToastTimerRef.current);
+    layoutToastTimerRef.current = setTimeout(() => setLayoutToast(null), 1400);
 
     try {
       await AsyncStorage.setItem(LAYOUT_STORAGE_KEY, nextVariant);
@@ -490,8 +770,10 @@ export default function SavedItemsScreen() {
 
     try {
       await AsyncStorage.setItem('saved_giveaways', JSON.stringify(updatedList));
-      const notificationId = `giveaway_${giveawayId}`;
-      await notifee.cancelNotification(notificationId);
+      const notifee = getNotifeeModule()?.default;
+      if (notifee) {
+        await notifee.cancelNotification(`giveaway_${giveawayId}`).catch(() => {});
+      }
     } catch (error) {
       console.error('Error updating saved list in AsyncStorage:', error);
     }
@@ -506,13 +788,17 @@ export default function SavedItemsScreen() {
       if (activeTab === 'saved') {
         await AsyncStorage.removeItem('saved_giveaways');
         await AsyncStorage.removeItem('scheduled_reminder_ids');
-        await notifee.cancelAllNotifications();
-        await notifee.cancelTriggerNotifications();
+        const notifee = getNotifeeModule()?.default;
+        if (notifee) {
+          await notifee.cancelAllNotifications().catch(() => {});
+          await notifee.cancelTriggerNotifications().catch(() => {});
+        }
         setSavedGiveaways([]);
       } else {
         await clearClaimedArchive();
         setClaimedGames([]);
       }
+      setSelectedFilter('all');
     } catch (error) {
       console.error('Error clearing library tab:', error);
     }
@@ -523,6 +809,7 @@ export default function SavedItemsScreen() {
     triggerHaptic('light');
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setActiveTab(nextTab);
+    setSelectedFilter('all');
   };
 
   const activeListLength = activeTab === 'saved' ? savedGiveaways.length : claimedGames.length;
@@ -540,7 +827,7 @@ export default function SavedItemsScreen() {
         <View className="flex-row items-center justify-between w-full mb-4">
           <View className="flex-row items-center gap-2.5 flex-1 mr-2">
             <View
-              style={{ backgroundColor: '#9333ea' }}
+              style={{ backgroundColor: accent.primary }}
               className="w-9 h-9 rounded-xl items-center justify-center shadow-sm shrink-0"
             >
               <Heart size="18" color="#ffffff" variant="Bold" />
@@ -571,11 +858,7 @@ export default function SavedItemsScreen() {
                 style={{ backgroundColor: isDark ? '#27272a' : '#f4f4f5' }}
                 className="w-9 h-9 rounded-full items-center justify-center active:opacity-70 shadow-sm shrink-0"
               >
-                {layoutVariant === 'normal' ? (
-                  <Element3 size="18" color="#9333ea" variant="Broken" />
-                ) : (
-                  <RowVertical size="18" color="#9333ea" variant="Broken" />
-                )}
+                <LayoutGlyph variant={layoutVariant} color={accent.primary} />
               </Pressable>
             )}
 
@@ -596,6 +879,23 @@ export default function SavedItemsScreen() {
           </View>
         </View>
 
+        {/* --- BRIEF LAYOUT SWITCH TOAST --- */}
+        {layoutToast && activeTab === 'saved' && (
+          <View className="items-end mb-2 -mt-2">
+            <View
+              style={{ backgroundColor: accent.tintBg, borderColor: accent.primary, borderWidth: 1 }}
+              className="px-2.5 py-1 rounded-full"
+            >
+              <ThemedText
+                style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                className="text-[10px] font-montBlack uppercase tracking-wider"
+              >
+                View: {layoutToast}
+              </ThemedText>
+            </View>
+          </View>
+        )}
+
         {/* --- SAVED / CLAIMED SEGMENTED SWITCHER --- */}
         <View
           style={{
@@ -608,7 +908,7 @@ export default function SavedItemsScreen() {
           <Pressable
             onPress={() => handleTabSwitch('saved')}
             style={{
-              backgroundColor: activeTab === 'saved' ? '#9333ea' : 'transparent',
+              backgroundColor: activeTab === 'saved' ? accent.primary : 'transparent',
             }}
             className="flex-1 py-2.5 rounded-xl flex-row items-center justify-center gap-1.5 active:opacity-80"
           >
@@ -650,19 +950,185 @@ export default function SavedItemsScreen() {
           </Pressable>
         </View>
 
+        {/* --- REFINED METRIC STRIP (SAVED TAB) --- */}
+        {isLoading ? (
+          <LibrarySummarySkeleton
+            isDark={isDark}
+            cardBgColor={cardBgColor}
+            adaptiveBorderColor={adaptiveBorderColor}
+            accentTint={accent.tintBg}
+          />
+        ) : activeTab === 'saved' && savedGiveaways.length > 0 ? (
+          <View
+            style={[
+              {
+                backgroundColor: cardBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+              },
+              Platform.select({
+                ios: {
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: isDark ? 0.22 : 0.06,
+                  shadowRadius: 8,
+                },
+                android: { elevation: 2 },
+              }),
+            ]}
+            className="rounded-2xl px-3.5 py-3 mb-4"
+          >
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-row items-center flex-1">
+                {/* Pinned Count */}
+                <View className="pr-3">
+                  <View className="flex-row items-center gap-1.5">
+                    <View
+                      style={{ backgroundColor: accent.tintBg }}
+                      className="w-3.5 h-3.5 rounded-full items-center justify-center"
+                    >
+                      <View
+                        style={{ backgroundColor: accent.primary }}
+                        className="w-1.5 h-1.5 rounded-full"
+                      />
+                    </View>
+                    <ThemedText className="text-base font-montBlack leading-none tracking-tight">
+                      {savedSummary.pinnedCount}
+                    </ThemedText>
+                  </View>
+                  <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1">
+                    Pinned
+                  </ThemedText>
+                </View>
+
+                <View
+                  style={{
+                    width: 1,
+                    height: 26,
+                    backgroundColor: isDark
+                      ? 'rgba(255, 255, 255, 0.09)'
+                      : 'rgba(0, 0, 0, 0.08)',
+                  }}
+                />
+
+                {/* Pending Savings Value */}
+                <View className="pl-3 flex-shrink">
+                  <ThemedText
+                    style={{ color: '#22c55e' }}
+                    numberOfLines={1}
+                    className="text-base font-montBlack leading-none tracking-tight"
+                  >
+                    ${savedSummary.pendingValueUsd.toFixed(2)}
+                  </ThemedText>
+                  <ThemedText
+                    numberOfLines={1}
+                    className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1"
+                  >
+                    {localPendingValue ? localPendingValue : 'Pending Value'}
+                  </ThemedText>
+                </View>
+              </View>
+
+              {/* Quick Switch to Claimed Archive */}
+              <Pressable
+                onPress={() => handleTabSwitch('claimed')}
+                style={{
+                  backgroundColor:
+                    claimedGames.length > 0
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : accent.tintBg,
+                  borderColor:
+                    claimedGames.length > 0
+                      ? 'rgba(16, 185, 129, 0.28)'
+                      : isDark
+                        ? 'rgba(255, 255, 255, 0.08)'
+                        : 'rgba(0, 0, 0, 0.06)',
+                  borderWidth: 1,
+                }}
+                className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-70"
+              >
+                <TickCircle
+                  size="11"
+                  color={
+                    claimedGames.length > 0
+                      ? '#10b981'
+                      : isDark
+                        ? accent.iconDark
+                        : accent.iconLight
+                  }
+                  variant="Bold"
+                />
+                <ThemedText
+                  style={{
+                    color:
+                      claimedGames.length > 0
+                        ? '#10b981'
+                        : isDark
+                          ? accent.iconDark
+                          : accent.iconLight,
+                  }}
+                  className="text-[10px] font-montBlack tracking-tight"
+                >
+                  {claimedGames.length > 0
+                    ? `$${Math.round(lifetimeSavingsUsd)} Claimed`
+                    : 'Archive'}
+                </ThemedText>
+                <ArrowRight2
+                  size="10"
+                  color={
+                    claimedGames.length > 0
+                      ? '#10b981'
+                      : isDark
+                        ? accent.iconDark
+                        : accent.iconLight
+                  }
+                  variant="Linear"
+                />
+              </Pressable>
+            </View>
+
+            {/* Conditional Slim Urgency Sub-Row */}
+            {savedSummary.expiringSoon > 0 && (
+              <View
+                style={{
+                  borderTopWidth: 1,
+                  borderColor: isDark
+                    ? 'rgba(255, 255, 255, 0.06)'
+                    : 'rgba(0, 0, 0, 0.05)',
+                }}
+                className="flex-row items-center justify-between pt-2 mt-2.5"
+              >
+                <View className="flex-row items-center gap-1.5 flex-1">
+                  <TimerStart size="12" color={urgencyColor} variant="Bold" />
+                  <ThemedText
+                    style={{ color: urgencyColor }}
+                    numberOfLines={1}
+                    className="text-[10px] font-montBold"
+                  >
+                    {savedSummary.expiringSoon}{' '}
+                    {savedSummary.expiringSoon === 1 ? 'saved drop' : 'saved drops'} expiring within 48h
+                  </ThemedText>
+                </View>
+              </View>
+            )}
+          </View>
+        ) : null}
+
         {/* --- LIFETIME MONEY SAVED CARD (CLAIMED TAB) --- */}
         {!isLoading && activeTab === 'claimed' && (
           <View
             style={{
-              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.10)' : 'rgba(16, 185, 129, 0.08)',
+              backgroundColor: isDark
+                ? 'rgba(16, 185, 129, 0.10)'
+                : 'rgba(16, 185, 129, 0.08)',
               borderColor: 'rgba(16, 185, 129, 0.28)',
               borderWidth: 1,
             }}
-            className="rounded-2xl p-4 mb-4 flex-row items-center justify-between"
+            className="rounded-3xl p-4 mb-4 flex-row items-center justify-between"
           >
             <View className="flex-1 pr-3">
               <View className="flex-row items-center gap-1.5 mb-1">
-                <Gift size="15" color="#10b981" variant="Bold" />
+                <Gift size="14" color="#10b981" variant="Bold" />
                 <Text className="text-[10px] font-montBlack uppercase tracking-widest text-emerald-500">
                   {t('library.lifetimeSavedLabel', 'Lifetime Money Saved')}
                 </Text>
@@ -673,13 +1139,13 @@ export default function SavedItemsScreen() {
                   ${lifetimeSavingsUsd.toFixed(2)}
                 </ThemedText>
                 {localLifetimeSavings && (
-                  <Text className="text-xs font-montBold text-emerald-400/80">
+                  <Text className="text-xs font-montBold text-emerald-500/80">
                     ({localLifetimeSavings})
                   </Text>
                 )}
               </View>
 
-              <ThemedText className="text-[11px] font-mont text-zinc-400 mt-1">
+              <ThemedText className="text-[11px] font-mont text-zinc-500 dark:text-zinc-400 mt-1">
                 {claimedGames.length === 1
                   ? 'Across 1 claimed game in your archive'
                   : `Across ${claimedGames.length} claimed games in your archive`}
@@ -692,8 +1158,8 @@ export default function SavedItemsScreen() {
           </View>
         )}
 
-        {/* --- LIBRARY FILTER CHIPS BAR --- */}
-        {!isLoading && activeListLength > 0 && (
+        {/* --- SMART LIBRARY FILTER CHIPS BAR (ONLY RELEVANT PLATFORMS) --- */}
+        {!isLoading && activeListLength > 0 && availableFilters.length > 1 && (
           <View className="w-full mb-3">
             <ScrollView
               horizontal
@@ -702,7 +1168,7 @@ export default function SavedItemsScreen() {
               style={{ height: 46 }}
               contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: 16 }}
             >
-              {FILTER_OPTIONS.map((filter) => {
+              {availableFilters.map((filter) => {
                 const isSelected = selectedFilter === filter.id;
                 const IconComponent = filter.icon || Shop;
                 return (
@@ -713,20 +1179,42 @@ export default function SavedItemsScreen() {
                       setSelectedFilter(filter.id);
                     }}
                     style={{
-                      backgroundColor: isSelected ? '#9333ea' : (isDark ? '#27272a' : '#f4f4f5'),
+                      backgroundColor: isSelected
+                        ? activeTab === 'claimed'
+                          ? '#10b981'
+                          : accent.primary
+                        : isDark
+                          ? '#27272a'
+                          : '#f4f4f5',
                       borderWidth: 1,
-                      borderColor: isSelected ? '#9333ea' : (isDark ? '#3c3c3a' : '#e4e4e7'),
+                      borderColor: isSelected
+                        ? activeTab === 'claimed'
+                          ? '#10b981'
+                          : accent.primary
+                        : isDark
+                          ? '#3c3c3a'
+                          : '#e4e4e7',
                       height: 34,
                     }}
                     className="px-3 rounded-full flex-row items-center gap-1.5 shadow-sm"
                   >
                     {filter.iconUri ? (
-                      <Image source={{ uri: filter.iconUri }} style={{ width: 14, height: 14 }} contentFit="contain" />
+                      <Image
+                        source={{ uri: filter.iconUri }}
+                        style={{ width: 14, height: 14, borderRadius: 3 }}
+                        contentFit="contain"
+                      />
                     ) : (
-                      <IconComponent size="13" color={isSelected ? '#ffffff' : (isDark ? '#a3a3b5' : '#71717a')} variant="Bold" />
+                      <IconComponent
+                        size="13"
+                        color={isSelected ? '#ffffff' : isDark ? '#a3a3b5' : '#71717a'}
+                        variant="Bold"
+                      />
                     )}
                     <ThemedText
-                      style={{ color: isSelected ? '#ffffff' : (isDark ? '#a3a3b5' : '#71717a') }}
+                      style={{
+                        color: isSelected ? '#ffffff' : isDark ? '#a3a3b5' : '#71717a',
+                      }}
                       className={`text-[11px] ${isSelected ? 'font-montBlack' : 'font-montBold'}`}
                     >
                       {t(filter.key, filter.label)}
@@ -742,18 +1230,26 @@ export default function SavedItemsScreen() {
         {!isLoading && activeTab === 'saved' && expiredItems.length > 0 && (
           <View
             style={{
-              backgroundColor: isDark ? 'rgba(244, 63, 94, 0.10)' : 'rgba(244, 63, 94, 0.08)',
+              backgroundColor: isDark
+                ? 'rgba(244, 63, 94, 0.10)'
+                : 'rgba(244, 63, 94, 0.08)',
               borderColor: 'rgba(244, 63, 94, 0.28)',
               borderWidth: 1,
             }}
             className="flex-row items-center justify-between rounded-2xl px-3.5 py-2.5 mb-4"
           >
             <View className="flex-row items-center gap-2 flex-1 pr-2">
-              <TimerStart size="16" color="#f43f5e" variant="Bold" />
-              <ThemedText className="text-xs font-montBold text-rose-500 flex-shrink" numberOfLines={1}>
+              <TimerStart size="16" color={urgencyColor} variant="Bold" />
+              <ThemedText
+                style={{ color: urgencyColor }}
+                className="text-xs font-montBold flex-shrink"
+                numberOfLines={1}
+              >
                 {expiredItems.length === 1
                   ? t('library.expiredSingle', '1 expired giveaway')
-                  : t('library.expiredPlural', '{{count}} expired giveaways', { count: expiredItems.length })}
+                  : t('library.expiredPlural', '{{count}} expired giveaways', {
+                      count: expiredItems.length,
+                    })}
               </ThemedText>
             </View>
 
@@ -775,6 +1271,7 @@ export default function SavedItemsScreen() {
             variant={layoutVariant}
             cardBgColor={cardBgColor}
             adaptiveBorderColor={adaptiveBorderColor}
+            accentTint={accent.tintBg}
             isDark={isDark}
           />
         ) : activeTab === 'saved' ? (
@@ -783,20 +1280,36 @@ export default function SavedItemsScreen() {
               style={[
                 { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
                 Platform.select({
-                  ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: isDark ? 0.30 : 0.08, shadowRadius: 12 },
+                  ios: {
+                    shadowColor: '#000000',
+                    shadowOffset: { width: 0, height: 6 },
+                    shadowOpacity: isDark ? 0.3 : 0.08,
+                    shadowRadius: 12,
+                  },
                   android: { elevation: 4 },
                 }),
               ]}
               className="rounded-3xl p-6 items-center justify-center my-6"
             >
-              <View className="w-16 h-16 rounded-2xl bg-purple-600/10 dark:bg-purple-500/10 items-center justify-center mb-4">
-                <Heart size="36" color="#9333ea" variant="Broken" />
+              <View
+                style={{ backgroundColor: accent.tintBg }}
+                className="w-16 h-16 rounded-2xl items-center justify-center mb-4"
+              >
+                <Heart size="36" color={accent.primary} variant="Broken" />
               </View>
               <ThemedText className="font-montBlack text-lg text-center mb-2 tracking-tight">
-                {t('giveaways.empty.title', { defaultValue: savedGiveaways.length === 0 ? 'Your Library is Empty' : 'No Items Found' })}
+                {t('giveaways.empty.title', {
+                  defaultValue:
+                    savedGiveaways.length === 0 ? 'Your Library is Empty' : 'No Items Found',
+                })}
               </ThemedText>
               <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-sm text-center leading-relaxed mb-6 px-4">
-                {t('giveaways.empty.description', { defaultValue: savedGiveaways.length === 0 ? 'Explore ongoing free drops and tap the heart icon to save them here for easy claiming later!' : 'No pinned items match this specific category filter.' })}
+                {t('giveaways.empty.description', {
+                  defaultValue:
+                    savedGiveaways.length === 0
+                      ? 'Explore ongoing free drops and tap the heart icon to save them here for easy claiming later!'
+                      : 'No pinned items match this specific category filter.',
+                })}
               </ThemedText>
               <Button
                 type="primary"
@@ -809,13 +1322,20 @@ export default function SavedItemsScreen() {
                   }
                 }}
                 className="w-full"
-                text={t('giveaways1.empty.viewAllButton', { defaultValue: savedGiveaways.length === 0 ? 'Explore the App' : 'Reset Filter' })}
+                text={t('giveaways1.empty.viewAllButton', {
+                  defaultValue:
+                    savedGiveaways.length === 0 ? 'Explore the App' : 'Reset Filter',
+                })}
               />
             </View>
           ) : (
             <View className="w-full mb-20">
               {filteredGiveaways.map((item) => {
-                const isDeal = Boolean(item.dealID || item.savings || (item.storeID && item.normalPrice && item.storeID !== '0'));
+                const isDeal = Boolean(
+                  item.dealID ||
+                    item.savings ||
+                    (item.storeID && item.normalPrice && item.storeID !== '0')
+                );
                 const itemId = item.id || item.dealID;
                 const expired = !isDeal && isItemExpired(item);
                 const itemSavings = calculateItemSavingsUsd(item);
@@ -842,7 +1362,7 @@ export default function SavedItemsScreen() {
                   <View key={String(itemId)} className="mb-1">
                     <View className="relative">
                       {expired && (
-                        <View className="absolute top-2 right-2 z-20 bg-rose-500/90 px-2 py-0.5 rounded-md">
+                        <View className="absolute top-3 right-3 z-20 bg-rose-500/95 px-2 py-0.5 rounded-full border border-white/20">
                           <Text className="text-[8px] font-montBlack text-white uppercase tracking-wider">
                             {t('library.expiredBadge', 'EXPIRED')}
                           </Text>
@@ -851,12 +1371,18 @@ export default function SavedItemsScreen() {
                       <View style={{ opacity: expired ? 0.65 : 1 }}>{card}</View>
                     </View>
 
-                    {/* Slim Mark-as-Claimed Bar tucked neatly below card */}
-                    <View className="-mt-2.5 mb-4 flex-row items-center justify-end px-1">
+                    {/* Slim Mark-as-Claimed Action Pill tucked below card */}
+                    <View
+                      className={`${
+                        layoutVariant === 'normal' ? '-mt-3' : '-mt-2.5'
+                      } mb-4 flex-row items-center justify-end px-1`}
+                    >
                       <Pressable
                         onPress={() => handleMarkAsClaimed(item)}
                         style={{
-                          backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.10)',
+                          backgroundColor: isDark
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : 'rgba(16, 185, 129, 0.10)',
                           borderColor: 'rgba(16, 185, 129, 0.30)',
                           borderWidth: 1,
                         }}
@@ -880,7 +1406,12 @@ export default function SavedItemsScreen() {
             style={[
               { backgroundColor: cardBgColor, borderWidth: 1, borderColor: adaptiveBorderColor },
               Platform.select({
-                ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: isDark ? 0.30 : 0.08, shadowRadius: 12 },
+                ios: {
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 6 },
+                  shadowOpacity: isDark ? 0.3 : 0.08,
+                  shadowRadius: 12,
+                },
                 android: { elevation: 4 },
               }),
             ]}
@@ -925,11 +1456,22 @@ export default function SavedItemsScreen() {
               return (
                 <View
                   key={String(item.id)}
-                  style={{
-                    backgroundColor: cardBgColor,
-                    borderColor: adaptiveBorderColor,
-                    borderWidth: 1,
-                  }}
+                  style={[
+                    {
+                      backgroundColor: cardBgColor,
+                      borderColor: adaptiveBorderColor,
+                      borderWidth: 1,
+                    },
+                    Platform.select({
+                      ios: {
+                        shadowColor: '#000000',
+                        shadowOffset: { width: 0, height: 2 },
+                        shadowOpacity: isDark ? 0.2 : 0.05,
+                        shadowRadius: 8,
+                      },
+                      android: { elevation: 2 },
+                    }),
+                  ]}
                   className="rounded-2xl p-3 flex-row items-center gap-3"
                 >
                   <View className="w-20 h-20 rounded-xl overflow-hidden bg-zinc-800 shrink-0 relative">
@@ -956,7 +1498,7 @@ export default function SavedItemsScreen() {
                       <ThemedText numberOfLines={1} className="font-montBlack text-sm tracking-tight">
                         {item.title}
                       </ThemedText>
-                      <ThemedText className="text-[11px] font-mont text-zinc-400 mt-0.5">
+                      <ThemedText className="text-[11px] font-mont text-zinc-500 dark:text-zinc-400 mt-0.5">
                         Claimed {claimedDate}
                       </ThemedText>
                     </View>
@@ -980,13 +1522,19 @@ export default function SavedItemsScreen() {
                           onPress={() => handleRestoreClaimed(item.id)}
                           hitSlop={8}
                           style={{
-                            backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)',
-                            borderColor: adaptiveBorderColor,
+                            backgroundColor: accent.tintBg,
+                            borderColor: isDark
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(0,0,0,0.06)',
                             borderWidth: 1,
                           }}
                           className="p-2 rounded-xl active:opacity-60"
                         >
-                          <Refresh2 size="14" color="#a855f7" variant="Broken" />
+                          <Refresh2
+                            size="14"
+                            color={isDark ? accent.iconDark : accent.iconLight}
+                            variant="Broken"
+                          />
                         </Pressable>
 
                         <Pressable
@@ -1025,9 +1573,18 @@ export default function SavedItemsScreen() {
         >
           <View
             style={[
-              { backgroundColor: isDark ? '#1e1e24' : '#ffffff', borderWidth: 1, borderColor: adaptiveBorderColor },
+              {
+                backgroundColor: modalBgColor,
+                borderWidth: 1,
+                borderColor: adaptiveBorderColor,
+              },
               Platform.select({
-                ios: { shadowColor: '#000000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 15 },
+                ios: {
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 10 },
+                  shadowOpacity: 0.25,
+                  shadowRadius: 15,
+                },
                 android: { elevation: 10 },
               }),
             ]}
@@ -1047,14 +1604,17 @@ export default function SavedItemsScreen() {
 
             <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-[13px] text-center leading-relaxed mb-6 px-2">
               {activeTab === 'saved'
-                ? t('giveaways1.delete.description', { defaultValue: "This action will permanently remove all pinned giveaways from your saved list. You'll need to explore and re-add them manually." })
+                ? t('giveaways1.delete.description', {
+                    defaultValue:
+                      "This action will permanently remove all pinned giveaways from your saved list. You'll need to explore and re-add them manually.",
+                  })
                 : 'This will remove all archived games and reset your lifetime money saved counter to $0.00.'}
             </ThemedText>
 
             <View className="flex-row gap-3">
               <Pressable
                 onPress={() => setShowClearConfirm(false)}
-                style={{ backgroundColor: isDark ? '#2c2c35' : '#f1f2f6' }}
+                style={{ backgroundColor: cardBgColor }}
                 className="flex-1 h-11 rounded-full items-center justify-center active:opacity-75"
               >
                 <ThemedText className="font-montBold text-xs uppercase tracking-wider">
@@ -1065,11 +1625,11 @@ export default function SavedItemsScreen() {
               <Pressable
                 onPress={handleConfirmClear}
                 style={{ backgroundColor: '#ef4444' }}
-                className="flex-1 h-11 rounded-full items-center justify-center active:opacity-90 shadow-md shadow-red-500/20"
+                className="flex-1 h-11 rounded-full items-center justify-center active:opacity-90 shadow-md"
               >
-                <ThemedText className="text-white font-montBlack text-xs uppercase tracking-wider">
+                <Text className="text-white font-montBlack text-xs uppercase tracking-wider">
                   {t('giveaways1.delete.confirmButton', { defaultValue: 'Wipe All' })}
-                </ThemedText>
+                </Text>
               </Pressable>
             </View>
           </View>

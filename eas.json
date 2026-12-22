@@ -6,7 +6,8 @@
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "pnpm": "10.0.0"
     },
     "stable": {
       "android": {
@@ -24,3 +25,4 @@
     "production": {}
   }
 }
+

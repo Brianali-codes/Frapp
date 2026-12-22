@@ -40,6 +40,7 @@
       "expo-router",
       "expo-secure-store",
       "expo-font",
+      "expo-quick-actions",
       [
         "expo-build-properties",
         {
