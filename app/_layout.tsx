@@ -12,6 +12,7 @@ import {
   Linking,
   Pressable,
   Platform,
+  ScrollView,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as SplashScreen from 'expo-splash-screen';
@@ -37,10 +38,23 @@ const CURRENT_VERSION = 'v1.1.7';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-// Lazy-load native notification helpers so Web / Expo Go don't crash on import
+type ChangelogLine = {
+  type: 'heading' | 'bullet' | 'text';
+  text: string;
+};
+
+interface UpdateInfo {
+  latestTag: string;
+  releaseName: string;
+  publishedAt: string;
+  changelog: ChangelogLine[];
+  downloadUrl: string;
+}
+
 function getNotificationHelpers(): {
   initNotifications?: () => Promise<void>;
   scheduleAllGiveawayTimers?: () => Promise<void>;
+  registerNotificationPressListeners?: () => () => void;
 } {
   if (Platform.OS === 'web') return {};
   try {
@@ -48,6 +62,75 @@ function getNotificationHelpers(): {
   } catch {
     return {};
   }
+}
+
+function cleanVersion(versionStr: string): string {
+  return versionStr.replace(/[^0-9.]/g, '');
+}
+
+function isNewerVersion(remote: string, local: string): boolean {
+  const rParts = cleanVersion(remote).split('.').map(Number);
+  const lParts = cleanVersion(local).split('.').map(Number);
+  const len = Math.max(rParts.length, lParts.length);
+
+  for (let i = 0; i < len; i++) {
+    const r = rParts[i] || 0;
+    const l = lParts[i] || 0;
+    if (r > l) return true;
+    if (r < l) return false;
+  }
+  return false;
+}
+
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+function parseReleaseChangelog(body?: string | null): ChangelogLine[] {
+  if (!body || typeof body !== 'string') return [];
+
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const parsed: ChangelogLine[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (/^\*?\*?Full Changelog\*?\*?:/i.test(trimmed)) continue;
+
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      const text = stripInlineMarkdown(trimmed.replace(/^#{1,6}\s+/, ''));
+      if (text) parsed.push({ type: 'heading', text });
+      continue;
+    }
+
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const text = stripInlineMarkdown(trimmed.replace(/^[-*•]\s+/, ''));
+      if (text) parsed.push({ type: 'bullet', text });
+      continue;
+    }
+
+    const text = stripInlineMarkdown(trimmed);
+    if (text) parsed.push({ type: 'text', text });
+  }
+
+  return parsed;
+}
+
+function formatReleaseDate(isoDate?: string): string {
+  if (!isoDate) return '';
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
 function RootLayoutContent() {
@@ -60,15 +143,17 @@ function RootLayoutContent() {
   const [targetRoute, setTargetRoute] = useState<'/(tabs)' | '/onboarding'>('/(tabs)');
 
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState({
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo>({
     latestTag: '',
+    releaseName: '',
+    publishedAt: '',
+    changelog: [],
     downloadUrl: 'https://frappgiveaways.vercel.app',
   });
 
   const isDark = themeMode === 'dark';
   const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
-
-  const cleanVersion = (versionStr: string) => versionStr.replace(/[^0-9.]/g, '');
+  const changelogBoxBg = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.03)';
 
   const [assets, assetsError] = useAssets([require('@/assets/images/FRAPP_ICON1.png')]);
 
@@ -95,25 +180,15 @@ function RootLayoutContent() {
     restoreLanguage();
   }, [i18n]);
 
-  // Sync scheduled giveaway notifications on app launch (native dev/prod builds only)
+  // Open the exact deal/giveaway link when a user taps a FRAPP notification
   useEffect(() => {
-    const syncNotificationsOnLaunch = async () => {
-      try {
-        const { scheduleAllGiveawayTimers } = getNotificationHelpers();
-        if (!scheduleAllGiveawayTimers) return;
+    const { registerNotificationPressListeners } = getNotificationHelpers();
+    if (!registerNotificationPressListeners) return;
 
-        const savedSetting = await AsyncStorage.getItem(NOTIFICATIONS_KEY);
-        const isEnabled = savedSetting !== null ? JSON.parse(savedSetting) : true;
-
-        if (isEnabled) {
-          await scheduleAllGiveawayTimers();
-        }
-      } catch (error) {
-        console.warn('Skipped notification sync on launch:', error);
-      }
+    const unsubscribe = registerNotificationPressListeners();
+    return () => {
+      unsubscribe?.();
     };
-
-    syncNotificationsOnLaunch();
   }, []);
 
   useEffect(() => {
@@ -152,19 +227,17 @@ function RootLayoutContent() {
         if (!response.ok) return;
 
         const data = await response.json();
-        const rawLatestVersion = data.tag_name;
+        const rawLatestVersion = data?.tag_name;
 
-        if (rawLatestVersion) {
-          const localClean = cleanVersion(CURRENT_VERSION);
-          const remoteClean = cleanVersion(rawLatestVersion);
-
-          if (remoteClean && remoteClean !== localClean) {
-            setUpdateInfo({
-              latestTag: rawLatestVersion,
-              downloadUrl: 'https://frappgiveaways.vercel.app',
-            });
-            setUpdateModalVisible(true);
-          }
+        if (rawLatestVersion && isNewerVersion(rawLatestVersion, CURRENT_VERSION)) {
+          setUpdateInfo({
+            latestTag: rawLatestVersion,
+            releaseName: typeof data?.name === 'string' ? data.name : '',
+            publishedAt: formatReleaseDate(data?.published_at),
+            changelog: parseReleaseChangelog(data?.body),
+            downloadUrl: 'https://frappgiveaways.vercel.app',
+          });
+          setUpdateModalVisible(true);
         }
       } catch {
         console.log('Silent update verification check bypassed (likely offline state).');
@@ -184,55 +257,55 @@ function RootLayoutContent() {
   }, [rootNavigationRef]);
 
   // Register Android/iOS launcher shortcuts & route taps cleanly
-useEffect(() => {
-  if (Platform.OS === 'web') return;
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
 
-  let subscription: { remove: () => void } | undefined;
+    let subscription: { remove: () => void } | undefined;
 
-  try {
-    const QuickActions = require('expo-quick-actions');
+    try {
+      const QuickActions = require('expo-quick-actions');
 
-    QuickActions.setItems([
-      {
-        id: 'freebies',
-        title: 'Freebies',
-        subtitle: 'Browse 100% free game drops',
-        params: { href: '/(tabs)' },
-      },
-      {
-        id: 'deals',
-        title: 'Game Deals',
-        subtitle: 'Check live store discounts',
-        params: { href: '/(tabs)/deals' },
-      },
-      {
-        id: 'saved',
-        title: 'My Library',
-        subtitle: 'Open saved & claimed games',
-        params: { href: '/(tabs)/saved' },
-      },
-    ]);
+      QuickActions.setItems([
+        {
+          id: 'freebies',
+          title: 'Freebies',
+          subtitle: 'Browse 100% free game drops',
+          params: { href: '/(tabs)' },
+        },
+        {
+          id: 'deals',
+          title: 'Game Deals',
+          subtitle: 'Check live store discounts',
+          params: { href: '/(tabs)/deals' },
+        },
+        {
+          id: 'saved',
+          title: 'My Library',
+          subtitle: 'Open saved & claimed games',
+          params: { href: '/(tabs)/saved' },
+        },
+      ]);
 
-    const routeFromAction = (action: any) => {
-      const href = action?.params?.href;
-      if (typeof href === 'string') {
-        router.replace(href as any);
+      const routeFromAction = (action: any) => {
+        const href = action?.params?.href;
+        if (typeof href === 'string') {
+          router.replace(href as any);
+        }
+      };
+
+      if (isNavigationReady && QuickActions.initial) {
+        routeFromAction(QuickActions.initial);
       }
-    };
 
-    if (isNavigationReady && QuickActions.initial) {
-      routeFromAction(QuickActions.initial);
+      subscription = QuickActions.addListener(routeFromAction);
+    } catch {
+      // No-op in Expo Go or unsupported environments
     }
 
-    subscription = QuickActions.addListener(routeFromAction);
-  } catch {
-    // No-op in Expo Go or unsupported environments
-  }
-
-  return () => {
-    subscription?.remove?.();
-  };
-}, [isNavigationReady, router]);
+    return () => {
+      subscription?.remove?.();
+    };
+  }, [isNavigationReady, router]);
 
   useEffect(() => {
     const isAppReady = !isCheckingStorage && (fontsLoaded || fontError) && (assets || assetsError);
@@ -242,7 +315,14 @@ useEffect(() => {
 
       const { initNotifications } = getNotificationHelpers();
       if (initNotifications) {
-        initNotifications().catch(() => {});
+        AsyncStorage.getItem(NOTIFICATIONS_KEY)
+          .then((saved) => {
+            const isEnabled = saved !== null ? JSON.parse(saved) : true;
+            if (isEnabled) {
+              initNotifications().catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
 
       if (targetRoute === '/onboarding') {
@@ -257,6 +337,7 @@ useEffect(() => {
     assetsError,
     isNavigationReady,
     targetRoute,
+    router,
   ]);
 
   if (isCheckingStorage || !fontsLoaded || !assets) {
@@ -297,7 +378,7 @@ useEffect(() => {
               borderColor: adaptiveBorderColor,
               borderWidth: 1,
             }}
-            className="w-full rounded-3xl p-6 items-center shadow-2xl max-w-sm"
+            className="w-full rounded-3xl p-6 shadow-2xl max-w-sm"
           >
             <Pressable
               onPress={() => setUpdateModalVisible(false)}
@@ -306,34 +387,105 @@ useEffect(() => {
               <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
             </Pressable>
 
-            <ThemedText className="font-montBlack text-lg text-center mt-2 mb-1 tracking-tight">
-              {t('updateModal.title')}
+            <ThemedText className="font-montBlack text-lg text-center mt-1 mb-1 tracking-tight">
+              {t('updateModal.title', 'Update Available')}
             </ThemedText>
 
-            <ThemedText
-              style={{ color: accent.soft }}
-              className="font-montBold text-xs text-center uppercase tracking-wider mb-4"
-            >
-              {t('updateModal.subtitle', { version: updateInfo.latestTag })}
-            </ThemedText>
+            <View className="flex-row items-center justify-center gap-2 mb-3">
+              <View
+                style={{ backgroundColor: accent.tintBg }}
+                className="px-2.5 py-0.5 rounded-full"
+              >
+                <ThemedText
+                  style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                  className="font-montBlack text-[11px] uppercase tracking-wider"
+                >
+                  {CURRENT_VERSION} → {updateInfo.latestTag}
+                </ThemedText>
+              </View>
+              {!!updateInfo.publishedAt && (
+                <ThemedText className="font-montBold text-[10px] text-zinc-400">
+                  {updateInfo.publishedAt}
+                </ThemedText>
+              )}
+            </View>
 
-            <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-[14px] text-center leading-relaxed mb-6 px-2">
-              {t('updateModal.description', {
-                latest: updateInfo.latestTag,
-                current: CURRENT_VERSION,
-              })}
-            </ThemedText>
+            {updateInfo.changelog.length > 0 ? (
+              <View
+                style={{
+                  backgroundColor: changelogBoxBg,
+                  borderColor: adaptiveBorderColor,
+                  borderWidth: 1,
+                  maxHeight: 220,
+                }}
+                className="w-full rounded-2xl p-3.5 mb-5"
+              >
+                <ThemedText className="font-montBold text-[10px] uppercase tracking-widest text-zinc-400 mb-2">
+                  {t('updateModal.whatsNew', "What's New")}
+                </ThemedText>
+
+                <ScrollView
+                  showsVerticalScrollIndicator={true}
+                  nestedScrollEnabled={true}
+                  contentContainerStyle={{ gap: 6, paddingBottom: 4 }}
+                >
+                  {updateInfo.changelog.map((line, index) => {
+                    if (line.type === 'heading') {
+                      return (
+                        <ThemedText
+                          key={index}
+                          style={{ color: accent.soft }}
+                          className="font-montBlack text-xs mt-1.5"
+                        >
+                          {line.text}
+                        </ThemedText>
+                      );
+                    }
+
+                    if (line.type === 'bullet') {
+                      return (
+                        <View key={index} className="flex-row items-start gap-2">
+                          <View
+                            style={{ backgroundColor: accent.primary }}
+                            className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                          />
+                          <ThemedText className="font-mont text-xs leading-relaxed flex-1 text-zinc-600 dark:text-zinc-300">
+                            {line.text}
+                          </ThemedText>
+                        </View>
+                      );
+                    }
+
+                    return (
+                      <ThemedText
+                        key={index}
+                        className="font-mont text-xs leading-relaxed text-zinc-500 dark:text-zinc-400"
+                      >
+                        {line.text}
+                      </ThemedText>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : (
+              <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-[13px] text-center leading-relaxed mb-5 px-2">
+                {t('updateModal.description', {
+                  latest: updateInfo.latestTag,
+                  current: CURRENT_VERSION,
+                })}
+              </ThemedText>
+            )}
 
             <View className="flex-row items-center gap-3 w-full">
               <Button
                 type="dark"
-                text={t('updateModal.later')}
+                text={t('updateModal.later', 'Later')}
                 onPress={() => setUpdateModalVisible(false)}
                 className="flex-1 font-montBold"
               />
               <Button
                 type="primary"
-                text={t('updateModal.updateNow')}
+                text={t('updateModal.updateNow', 'Update Now')}
                 onPress={() => {
                   setUpdateModalVisible(false);
                   Linking.openURL(updateInfo.downloadUrl);

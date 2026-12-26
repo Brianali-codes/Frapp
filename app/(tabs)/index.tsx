@@ -56,6 +56,7 @@ import { Giveaway } from '@/types';
 
 const GIVEAWAYS_CACHE_KEY = '@frapp_cache_giveaways';
 const LAYOUT_STORAGE_KEY = '@giveaways_layout_variant';
+const SUMMARY_COLLAPSED_KEY = '@frapp_summary_collapsed';
 
 const LAYOUT_ORDER: GiveawayCardVariant[] = ['poster', 'normal', 'compact', 'minimal'];
 const LAYOUT_LABELS: Record<GiveawayCardVariant, string> = {
@@ -180,11 +181,13 @@ function WorthSummarySkeleton({
   cardBgColor,
   adaptiveBorderColor,
   accentTint,
+  collapsed,
 }: {
   isDark: boolean;
   cardBgColor: string;
   adaptiveBorderColor: string;
   accentTint: string;
+  collapsed: boolean;
 }) {
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const greenShimmer = isDark ? 'rgba(34, 197, 94, 0.25)' : 'rgba(34, 197, 94, 0.2)';
@@ -197,25 +200,35 @@ function WorthSummarySkeleton({
         borderWidth: 1,
         borderColor: adaptiveBorderColor,
       }}
-      className="rounded-2xl px-3.5 py-3 mb-4 opacity-80"
+      className="rounded-3xl px-4 py-3 mb-4 opacity-80"
     >
-      <View className="flex-row items-center justify-between gap-2">
-        <View className="flex-row items-center flex-1">
-          <View className="pr-3">
-            <View className="w-10 h-4 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
-            <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-          </View>
-
-          <View style={{ width: 1, height: 26, backgroundColor: dividerBg }} />
-
-          <View className="pl-3">
-            <View className="w-14 h-4 rounded mb-1.5" style={{ backgroundColor: greenShimmer }} />
-            <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-          </View>
+      <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center gap-2">
+          <View className="w-2 h-2 rounded-full" style={{ backgroundColor: greenShimmer }} />
+          <View className="w-20 h-2.5 rounded" style={{ backgroundColor: shimmerBg }} />
         </View>
-
-        <View className="w-24 h-7 rounded-full" style={{ backgroundColor: accentTint }} />
+        <View className="w-20 h-4 rounded-full" style={{ backgroundColor: shimmerBg }} />
       </View>
+
+      {!collapsed && (
+        <View className="flex-row items-center justify-between gap-2 mt-3">
+          <View className="flex-row items-center flex-1">
+            <View className="pr-3.5">
+              <View className="w-10 h-5 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
+              <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
+            </View>
+
+            <View style={{ width: 1, height: 30, backgroundColor: dividerBg }} />
+
+            <View className="pl-3.5">
+              <View className="w-16 h-5 rounded mb-1.5" style={{ backgroundColor: greenShimmer }} />
+              <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
+            </View>
+          </View>
+
+          <View className="w-24 h-7 rounded-full" style={{ backgroundColor: accentTint }} />
+        </View>
+      )}
     </View>
   );
 }
@@ -540,6 +553,7 @@ export default function GiveawayScreen() {
 
   const [layoutVariant, setLayoutVariant] = useState<GiveawayCardVariant>('poster');
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
+  const [summaryCollapsed, setSummaryCollapsed] = useState(false);
 
   const backgroundColor = useThemeColor({}, 'background');
   const { themeMode, toggleTheme, amoledEnabled, accent } = useCustomTheme();
@@ -574,10 +588,25 @@ export default function GiveawayScreen() {
 
   useEffect(() => {
     loadRecentSearches('giveaways').then(setRecentSearches);
+    AsyncStorage.getItem(SUMMARY_COLLAPSED_KEY)
+      .then((val) => {
+        if (val === 'true') setSummaryCollapsed(true);
+      })
+      .catch(() => {});
+
     return () => {
       if (saveSearchTimerRef.current) clearTimeout(saveSearchTimerRef.current);
       if (layoutToastTimerRef.current) clearTimeout(layoutToastTimerRef.current);
     };
+  }, []);
+
+  const handleToggleSummary = useCallback(() => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSummaryCollapsed((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem(SUMMARY_COLLAPSED_KEY, String(next)).catch(() => {});
+      return next;
+    });
   }, []);
 
   const activePlatforms = useMemo(() => {
@@ -1126,7 +1155,7 @@ export default function GiveawayScreen() {
           />
         )}
 
-        {/* --- REFINED METRIC STRIP + CAROUSEL (OR SKELETONS) --- */}
+        {/* --- COLLAPSIBLE RADAR SUMMARY + CAROUSEL (OR SKELETONS) --- */}
         {isLoading ? (
           isDefaultView && (
             <View className="w-full">
@@ -1135,6 +1164,7 @@ export default function GiveawayScreen() {
                 cardBgColor={cardBgColor}
                 adaptiveBorderColor={adaptiveBorderColor}
                 accentTint={accent.tintBg}
+                collapsed={summaryCollapsed}
               />
 
               <CarouselSkeleton
@@ -1168,113 +1198,152 @@ export default function GiveawayScreen() {
                     android: { elevation: 2 },
                   }),
                 ]}
-                className="rounded-2xl px-3.5 py-3 mb-4"
+                className="rounded-3xl px-4 py-3 mb-4"
               >
-                {/* Primary KPI Row */}
-                <View className="flex-row items-center justify-between gap-2">
-                  <View className="flex-row items-center flex-1">
-                    {/* Active Drops */}
-                    <View className="pr-3">
-                      <View className="flex-row items-center gap-1.5">
-                        <View className="w-3.5 h-3.5 rounded-full bg-emerald-500/20 items-center justify-center">
-                          <View className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        </View>
-                        <ThemedText className="text-base font-montBlack leading-none tracking-tight">
-                          {summaryStats.displayCount}
+                {/* Eyebrow + Collapse Toggle */}
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-row items-center gap-2 flex-1 pr-2">
+                    <View className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <ThemedText className="text-[10px] font-montBold uppercase tracking-[1.2px] opacity-65">
+                      {t('giveaways.radarLabel', 'Live Radar')}
+                    </ThemedText>
+                    {summaryCollapsed && (
+                      <ThemedText numberOfLines={1} className="text-[11px] font-montBlack opacity-90">
+                        {summaryStats.displayCount} ·{' '}
+                        <ThemedText style={{ color: '#22c55e' }} className="font-montBlack">
+                          ${Math.round(summaryStats.displayWorth).toLocaleString()}
                         </ThemedText>
-                      </View>
-                      <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1">
-                        {feedPrefs.hideDlcs ? 'No-DLC Drops' : 'Active Drops'}
                       </ThemedText>
-                    </View>
-
-                    <View
-                      style={{
-                        width: 1,
-                        height: 26,
-                        backgroundColor: isDark
-                          ? 'rgba(255, 255, 255, 0.09)'
-                          : 'rgba(0, 0, 0, 0.08)',
-                      }}
-                    />
-
-                    {/* Total Free Worth */}
-                    <View className="pl-3 flex-shrink">
-                      <ThemedText
-                        style={{ color: '#22c55e' }}
-                        numberOfLines={1}
-                        className="text-base font-montBlack leading-none tracking-tight"
-                      >
-                        ${Math.round(summaryStats.displayWorth).toLocaleString()}
-                      </ThemedText>
-                      <ThemedText
-                        numberOfLines={1}
-                        className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1"
-                      >
-                        {localTotalWorth ? localTotalWorth : 'Free Worth'}
-                      </ThemedText>
-                    </View>
+                    )}
                   </View>
 
-                  {/* Interactive Full Games Quick-Filter Pill */}
-                  {summaryStats.fullGames > 0 && (
-                    <Pressable
-                      onPress={() => handleTypeChange('game')}
-                      style={{
-                        backgroundColor: accent.tintBg,
-                        borderColor: isDark
-                          ? 'rgba(255, 255, 255, 0.08)'
-                          : 'rgba(0, 0, 0, 0.06)',
-                        borderWidth: 1,
-                      }}
-                      className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-70"
-                    >
-                      <Game
-                        size="11"
-                        color={isDark ? accent.iconDark : accent.iconLight}
-                        variant="Bold"
-                      />
-                      <ThemedText
-                        style={{ color: isDark ? accent.iconDark : accent.iconLight }}
-                        className="text-[10px] font-montBlack tracking-tight"
-                      >
-                        {summaryStats.fullGames} Full Games
-                      </ThemedText>
-                      <ArrowRight2
-                        size="10"
-                        color={isDark ? accent.iconDark : accent.iconLight}
-                        variant="Linear"
-                      />
-                    </Pressable>
-                  )}
-                </View>
-
-                {/* Conditional Slim Urgency Sub-Row */}
-                {summaryStats.endingSoon > 0 && (
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderColor: isDark
-                        ? 'rgba(255, 255, 255, 0.06)'
-                        : 'rgba(0, 0, 0, 0.05)',
-                    }}
-                    className="flex-row items-center justify-between pt-2 mt-2.5"
+                  <Pressable
+                    onPress={handleToggleSummary}
+                    hitSlop={10}
+                    className="flex-row items-center gap-1.5 shrink-0 active:opacity-70"
                   >
-                    <View className="flex-row items-center gap-1.5 flex-1 pr-2">
-                      <TimerStart size="12" color={urgencyColor} variant="Bold" />
-                      <ThemedText
-                        style={{ color: urgencyColor }}
-                        numberOfLines={1}
-                        className="text-[10px] font-montBold"
-                      >
-                        {summaryStats.endingSoon}{' '}
-                        {summaryStats.endingSoon === 1 ? 'giveaway' : 'giveaways'} expiring within 48h
-                      </ThemedText>
-                    </View>
-                    <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                    <ThemedText
+                      style={{ color: accent.soft }}
+                      className="text-[10px] font-montBlack uppercase tracking-wider"
+                    >
                       {shortMonth} {day}
                     </ThemedText>
-                  </View>
+                    <View
+                      style={{
+                        backgroundColor: isDark
+                          ? 'rgba(255, 255, 255, 0.08)'
+                          : 'rgba(0, 0, 0, 0.06)',
+                      }}
+                      className="px-2 py-0.5 rounded-full"
+                    >
+                      <ThemedText className="text-[9px] font-montBold uppercase">
+                        {summaryCollapsed ? 'Expand' : 'Slim'}
+                      </ThemedText>
+                    </View>
+                  </Pressable>
+                </View>
+
+                {!summaryCollapsed && (
+                  <>
+                    {/* Primary KPI Row */}
+                    <View className="flex-row items-center justify-between gap-2 mt-2.5">
+                      <View className="flex-row items-center flex-1">
+                        <View className="pr-3.5">
+                          <ThemedText className="text-xl font-montBlack leading-6 tracking-tight">
+                            {summaryStats.displayCount}
+                          </ThemedText>
+                          <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            {feedPrefs.hideDlcs ? 'No-DLC Drops' : 'Active Drops'}
+                          </ThemedText>
+                        </View>
+
+                        <View
+                          style={{
+                            width: 1,
+                            height: 30,
+                            backgroundColor: isDark
+                              ? 'rgba(255, 255, 255, 0.09)'
+                              : 'rgba(0, 0, 0, 0.08)',
+                          }}
+                        />
+
+                        <View className="pl-3.5 flex-shrink">
+                          <ThemedText
+                            style={{ color: '#22c55e' }}
+                            numberOfLines={1}
+                            className="text-xl font-montBlack leading-6 tracking-tight"
+                          >
+                            ${Math.round(summaryStats.displayWorth).toLocaleString()}
+                          </ThemedText>
+                          <ThemedText
+                            numberOfLines={1}
+                            className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-0.5"
+                          >
+                            {localTotalWorth || 'Free Worth'}
+                          </ThemedText>
+                        </View>
+                      </View>
+
+                      {summaryStats.fullGames > 0 && (
+                        <Pressable
+                          onPress={() => handleTypeChange('game')}
+                          style={{
+                            backgroundColor: accent.tintBg,
+                            borderColor: isDark
+                              ? 'rgba(255, 255, 255, 0.08)'
+                              : 'rgba(0, 0, 0, 0.06)',
+                            borderWidth: 1,
+                          }}
+                          className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-70"
+                        >
+                          <Game
+                            size="11"
+                            color={isDark ? accent.iconDark : accent.iconLight}
+                            variant="Bold"
+                          />
+                          <ThemedText
+                            style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                            className="text-[10px] font-montBlack tracking-tight"
+                          >
+                            {summaryStats.fullGames} Full Games
+                          </ThemedText>
+                          <ArrowRight2
+                            size="10"
+                            color={isDark ? accent.iconDark : accent.iconLight}
+                            variant="Linear"
+                          />
+                        </Pressable>
+                      )}
+                    </View>
+
+                    {/* Conditional Urgency Footer */}
+                    {summaryStats.endingSoon > 0 && (
+                      <View
+                        style={{
+                          borderTopWidth: 1,
+                          borderColor: isDark
+                            ? 'rgba(255, 255, 255, 0.06)'
+                            : 'rgba(0, 0, 0, 0.05)',
+                        }}
+                        className="flex-row items-center justify-between pt-2 mt-2.5"
+                      >
+                        <View className="flex-row items-center gap-1.5 flex-1 pr-2">
+                          <TimerStart size="12" color={urgencyColor} variant="Bold" />
+                          <ThemedText
+                            style={{ color: urgencyColor }}
+                            numberOfLines={1}
+                            className="text-[10px] font-montBold"
+                          >
+                            {summaryStats.endingSoon}{' '}
+                            {summaryStats.endingSoon === 1 ? 'giveaway' : 'giveaways'} expiring within 48h
+                          </ThemedText>
+                        </View>
+                        <ThemedText className="text-[9px] font-montBold uppercase tracking-wider opacity-50">
+                          {t('giveaways.loadedSlice', 'Loaded feed')}
+                        </ThemedText>
+                      </View>
+                    )}
+                  </>
                 )}
               </View>
 

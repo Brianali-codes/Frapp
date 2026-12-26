@@ -30,6 +30,7 @@ import ColorSwatch from 'iconsax-react-nativejs/dist/cjs/ColorSwatch';
 import { ThemedText } from '@/components/ThemedText';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { ACCENT_OPTIONS, AccentColorId, useCustomTheme } from '@/context/ThemeContext';
+import { getNotifee } from '@/lib/notifications';
 
 const TOTAL_STEPS = 3;
 
@@ -39,16 +40,6 @@ const TRACKED_STORES = [
   { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
   { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
 ];
-
-// Lazy-load Notifee so Web previews / Expo Go never crash on import
-function getNotifeeModule(): any | null {
-  if (Platform.OS === 'web') return null;
-  try {
-    return require('@notifee/react-native');
-  } catch {
-    return null;
-  }
-}
 
 const fireHaptic = (kind: 'light' | 'medium' | 'success' = 'light') => {
   try {
@@ -75,9 +66,7 @@ export default function OnboardingScreen() {
   const [pushGranted, setPushGranted] = useState(false);
   const [alarmGranted, setAlarmGranted] = useState(Platform.OS !== 'android');
 
-  // Step Transition & CTA Press Animations
-  const stepFade = useRef(new Animated.Value(1)).current;
-  const stepSlide = useRef(new Animated.Value(0)).current;
+  // CTA Press Animation
   const ctaScale = useRef(new Animated.Value(1)).current;
 
   const backgroundColor = useThemeColor({}, 'background');
@@ -97,7 +86,7 @@ export default function OnboardingScreen() {
   const accentTextColor = isDark ? accent.iconDark : accent.iconLight;
 
   const checkCurrentPermissions = useCallback(async () => {
-    const notifeeMod = getNotifeeModule();
+    const notifeeMod = getNotifee();
     if (!notifeeMod) return;
 
     const notifee = notifeeMod.default;
@@ -133,28 +122,9 @@ export default function OnboardingScreen() {
     return () => subscription.remove();
   }, [currentStep, checkCurrentPermissions]);
 
-  // Animate step entrance cleanly
-  useEffect(() => {
-    stepFade.setValue(0);
-    stepSlide.setValue(14);
-    Animated.parallel([
-      Animated.timing(stepFade, {
-        toValue: 1,
-        duration: 240,
-        useNativeDriver: true,
-      }),
-      Animated.spring(stepSlide, {
-        toValue: 0,
-        friction: 8,
-        tension: 70,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [currentStep, stepFade, stepSlide]);
-
   const handleRequestPush = async () => {
     fireHaptic('medium');
-    const notifeeMod = getNotifeeModule();
+    const notifeeMod = getNotifee();
     if (!notifeeMod) {
       setPushGranted(true);
       return;
@@ -176,7 +146,7 @@ export default function OnboardingScreen() {
 
   const handleRequestAlarms = async () => {
     fireHaptic('medium');
-    const notifeeMod = getNotifeeModule();
+    const notifeeMod = getNotifee();
     if (!notifeeMod || Platform.OS !== 'android') {
       setAlarmGranted(true);
       return;
@@ -236,7 +206,6 @@ export default function OnboardingScreen() {
     <View style={{ flex: 1, backgroundColor }} className="px-5 pt-14 pb-8 justify-between">
       {/* --- TOP NAVIGATION & PROGRESS BAR --- */}
       <View className="flex-row items-center justify-between mb-3">
-        {/* Back Button (Steps 2 & 3) */}
         <View className="w-10">
           {currentStep > 1 && (
             <Pressable
@@ -256,7 +225,6 @@ export default function OnboardingScreen() {
           )}
         </View>
 
-        {/* Segmented Progress Indicator */}
         <View className="items-center">
           <View className="flex-row items-center gap-1.5">
             {[1, 2, 3].map((step) => {
@@ -286,7 +254,6 @@ export default function OnboardingScreen() {
           </ThemedText>
         </View>
 
-        {/* Live Theme Toggle */}
         <View className="w-10 items-end">
           <Pressable
             onPress={() => {
@@ -310,14 +277,8 @@ export default function OnboardingScreen() {
         </View>
       </View>
 
-      {/* --- ANIMATED STEP BODY --- */}
-      <Animated.View
-        style={{
-          flex: 1,
-          opacity: stepFade,
-          transform: [{ translateY: stepSlide }],
-        }}
-      >
+      {/* --- STEP BODY (PLAIN VIEW FOR ANDROID FABRIC STABILITY) --- */}
+      <View style={{ flex: 1 }}>
         {/* ================= STEP 1: WELCOME SHOWCASE ================= */}
         {currentStep === 1 && (
           <ScrollView
@@ -328,7 +289,6 @@ export default function OnboardingScreen() {
               paddingVertical: 12,
             }}
           >
-            {/* Brand Identity Header */}
             <View className="items-center">
               <View
                 style={[
@@ -377,7 +337,6 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Framed Hero Animation Card */}
             <View
               style={{
                 backgroundColor: cardBgColor,
@@ -386,7 +345,6 @@ export default function OnboardingScreen() {
               }}
               className="w-full max-w-sm self-center rounded-3xl p-4 my-5 overflow-hidden relative"
             >
-              {/* Soft Ambient Corner Tint */}
               <View
                 pointerEvents="none"
                 style={{
@@ -410,7 +368,6 @@ export default function OnboardingScreen() {
                 />
               </View>
 
-              {/* Storefront Strip */}
               <View
                 style={{
                   borderTopWidth: 1,
@@ -446,7 +403,6 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Concise Value Highlights */}
             <View className="w-full max-w-md self-center">
               <ThemedText className="text-center font-montBlack text-base leading-snug tracking-tight mb-1.5">
                 {t('onboarding.title', {
@@ -549,7 +505,6 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Permission Cards */}
             <View className="w-full max-w-md self-center gap-3 my-2">
               {/* 1. Push Notifications Card */}
               <View
@@ -759,7 +714,6 @@ export default function OnboardingScreen() {
                 })}
               </ThemedText>
 
-              {/* 3 Trust Badges */}
               <View className="flex-row items-center justify-center flex-wrap gap-1.5 mt-3">
                 {['No Accounts', 'Zero Trackers', '100% On-Device'].map((badge) => (
                   <View
@@ -780,7 +734,6 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Scrollable Disclosures Box */}
             <View
               style={{
                 backgroundColor: cardBgColor,
@@ -833,7 +786,6 @@ export default function OnboardingScreen() {
               </ScrollView>
             </View>
 
-            {/* Consent Checkbox Row */}
             <Pressable
               onPress={() => {
                 fireHaptic('light');
@@ -869,7 +821,7 @@ export default function OnboardingScreen() {
             </Pressable>
           </View>
         )}
-      </Animated.View>
+      </View>
 
       {/* --- STICKY FOOTER CTA --- */}
       <View className="w-full max-w-md self-center pt-2">

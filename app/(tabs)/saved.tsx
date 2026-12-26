@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { getNotifee } from '@/lib/notifications';
 import {
   ScrollView,
   View,
@@ -62,9 +63,9 @@ const LAYOUT_LABELS: Record<LibraryCardVariant, string> = {
 
 // Lazy-load Notifee so Web previews never crash on native-only module imports
 function getNotifeeModule(): any | null {
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web' || !NativeModules?.NotifeeApiModule) return null;
   try {
-    return require('@notifee/react-native');
+    return getNotifee();
   } catch {
     return null;
   }

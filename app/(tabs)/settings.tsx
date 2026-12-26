@@ -2,7 +2,7 @@ import Button from '@/components/custom/Button';
 import { Divider } from '@/components/custom/Divider';
 import { ThemedText } from '@/components/ThemedText';
 import { APP_REPO_URL, APP_URLS } from '@/constants/app';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Alert,
   Linking,
@@ -41,7 +41,6 @@ import DollarCircle from 'iconsax-react-nativejs/dist/cjs/DollarCircle';
 import Filter from 'iconsax-react-nativejs/dist/cjs/Filter';
 import Game from 'iconsax-react-nativejs/dist/cjs/Game';
 import { useRouter } from 'expo-router';
-import notifee, { AuthorizationStatus, AndroidImportance } from '@notifee/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import i18nInstanceSource from '@/components/i18n';
@@ -51,7 +50,6 @@ import {
   ACCENT_OPTIONS,
   AccentColorId,
 } from '@/context/ThemeContext';
-import { scheduleAllGiveawayTimers } from '@/lib/notifications';
 import { getOpenExternalPref, setOpenExternalPref } from '@/lib/openDealLink';
 import { SUPPORTED_CURRENCIES, CurrencyCode } from '@/lib/currency';
 import { useCurrency } from '@/hooks/useCurrency';
@@ -62,6 +60,18 @@ import {
 } from '@/lib/feedPrefs';
 import { useFeedPrefs } from '@/hooks/useFeedPrefs';
 import { buildFrappBackupJson, restoreFrappBackupJson } from '@/lib/backup';
+import {
+  scheduleAllGiveawayTimers,
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+  formatNotificationPrefsSummary,
+  DEFAULT_NOTIFICATION_PREFS,
+  NotificationPrefs,
+  testNotificationPrefsNow,
+  getNotificationPermissionGranted,
+  requestNotificationPermission,
+  cancelAllScheduledNotifications,
+} from '@/lib/notifications';
 
 const NOTIFICATIONS_KEY = '@frapp_user_notifications_enabled';
 const LANGUAGE_KEY = '@frapp_user_language';
@@ -101,8 +111,38 @@ export default function SettingsScreen() {
     setCurrencyModalVisible(false);
   };
 
-  const tapCountRef = useRef(0);
-  const tapTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [notifPrefsModalVisible, setNotifPrefsModalVisible] = useState(false);
+
+  useEffect(() => {
+    loadNotificationPrefs().then(setNotifPrefs);
+  }, []);
+
+  const toggleNotifGiveawayPlatform = (platformId: string) => {
+    setNotifPrefs((prev) => ({
+      ...prev,
+      giveawayPlatforms: prev.giveawayPlatforms.includes(platformId)
+        ? prev.giveawayPlatforms.filter((id) => id !== platformId)
+        : [...prev.giveawayPlatforms, platformId],
+    }));
+  };
+
+  const toggleNotifDealStore = (storeId: string) => {
+    setNotifPrefs((prev) => ({
+      ...prev,
+      dealStoreIds: prev.dealStoreIds.includes(storeId)
+        ? prev.dealStoreIds.filter((id) => id !== storeId)
+        : [...prev.dealStoreIds, storeId],
+    }));
+  };
+
+  const handleSaveNotifPrefs = async () => {
+    await saveNotificationPrefs(notifPrefs);
+    setNotifPrefsModalVisible(false);
+    if (notificationsEnabled) {
+      await scheduleAllGiveawayTimers();
+    }
+  };
 
   const [modalVisible, setModalVisible] = useState(false);
   const [modalConfig, setModalConfig] = useState<{
@@ -114,7 +154,6 @@ export default function SettingsScreen() {
   }>({ title: '', message: '', type: 'success' });
 
   const backgroundColor = useThemeColor({}, 'background');
-  const textColor = useThemeColor({}, 'text');
   const {
     themeMode,
     toggleTheme,
@@ -252,10 +291,7 @@ export default function SettingsScreen() {
     async function syncNotificationState() {
       try {
         const savedPref = await AsyncStorage.getItem(NOTIFICATIONS_KEY);
-        const settings = await notifee.getNotificationSettings();
-        const isGranted =
-          settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
-          settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
+        const isGranted = await getNotificationPermissionGranted();
 
         if (savedPref !== null) {
           const userChoice = JSON.parse(savedPref);
@@ -269,10 +305,6 @@ export default function SettingsScreen() {
     }
 
     syncNotificationState();
-
-    return () => {
-      if (tapTimeoutRef.current) clearTimeout(tapTimeoutRef.current);
-    };
   }, []);
 
   const cleanVersion = (versionStr: string) => {
@@ -282,10 +314,7 @@ export default function SettingsScreen() {
   const handleNotificationToggle = async (newValue: boolean) => {
     try {
       if (newValue) {
-        const settings = await notifee.requestPermission();
-        const isGranted =
-          settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
-          settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
+        const isGranted = await requestNotificationPermission();
 
         if (!isGranted) {
           Alert.alert(
@@ -311,45 +340,12 @@ export default function SettingsScreen() {
         setNotificationsEnabled(true);
         await scheduleAllGiveawayTimers();
       } else {
-        await notifee.cancelAllNotifications();
+        await cancelAllScheduledNotifications();
         await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(false));
         setNotificationsEnabled(false);
       }
     } catch (error) {
       console.error('Failed to toggle notifications:', error);
-    }
-  };
-
-  const triggerTestNotification = async () => {
-    try {
-      await notifee.requestPermission();
-      const channelId = await notifee.createChannel({
-        id: 'frapp-test-channel',
-        name: 'FRAPP Radar Updates',
-        importance: AndroidImportance.HIGH,
-      });
-
-      await notifee.displayNotification({
-        title: 'You discovered an Easter Egg!',
-        body: 'You have successfully triggered a test notification. This confirms that your device is ready to receive FRAPP notifications.',
-        android: {
-          channelId,
-          importance: AndroidImportance.HIGH,
-          pressAction: { id: 'default' },
-        },
-      });
-    } catch (error) {
-      setModalConfig({
-        title: t('modals.testFailedTitle', 'Test Trigger Failed'),
-        message: t(
-          'modals.testFailedMessage',
-          'Could not execute instantaneous payload render. Confirm local application target permissions.'
-        ),
-        type: 'error',
-        actionText: t('modals.dismiss', 'Dismiss'),
-        onAction: () => setModalVisible(false),
-      });
-      setModalVisible(true);
     }
   };
 
@@ -769,6 +765,32 @@ export default function SettingsScreen() {
               )}
             </Pressable>
           </View>
+
+          <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* ALERT SOURCES & STORES ROW */}
+          <Pressable
+            onPress={() => setNotifPrefsModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <Filter size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.alertSourcesTitle', 'Alert Sources & Stores')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={1}
+                >
+                  {formatNotificationPrefsSummary(notifPrefs)}
+                </ThemedText>
+              </View>
+            </View>
+            <ArrowRight2 size="14" color="#a1a1aa" />
+          </Pressable>
 
           <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
 
@@ -1667,6 +1689,302 @@ export default function SettingsScreen() {
               onPress={() => setDefaultFiltersModalVisible(false)}
               className="w-full mt-2"
             />
+          </View>
+        </View>
+      </Modal>
+
+      {/* NOTIFICATION ALERT SOURCES MODAL */}
+      <Modal
+        visible={notifPrefsModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNotifPrefsModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setNotifPrefsModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+              maxHeight: '82%',
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                Alert Sources & Stores
+              </ThemedText>
+              <Pressable
+                onPress={() => setNotifPrefsModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText className="font-mont text-[11px] text-zinc-400 mb-4">
+              Pick what FRAPP notifies you about and filter by your favorite storefronts.
+            </ThemedText>
+
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+              {/* Alert Types */}
+              <ThemedText
+                style={{ color: accent.soft }}
+                className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+              >
+                Alert Types
+              </ThemedText>
+              <View className="flex-row gap-2 mb-4">
+                <Pressable
+                  onPress={() =>
+                    setNotifPrefs((p) => ({ ...p, includeGiveaways: !p.includeGiveaways }))
+                  }
+                  style={{
+                    backgroundColor: notifPrefs.includeGiveaways ? accent.primary : cardBgColor,
+                    borderColor: notifPrefs.includeGiveaways ? accent.primary : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="flex-1 py-2.5 rounded-xl items-center active:opacity-75"
+                >
+                  <ThemedText
+                    style={{
+                      color: notifPrefs.includeGiveaways
+                        ? '#ffffff'
+                        : isDark
+                          ? '#d4d4d8'
+                          : '#3f3f46',
+                    }}
+                    className="text-xs font-montBold"
+                  >
+                    Free Giveaways
+                  </ThemedText>
+                </Pressable>
+
+                <Pressable
+                  onPress={() =>
+                    setNotifPrefs((p) => ({ ...p, includeDeals: !p.includeDeals }))
+                  }
+                  style={{
+                    backgroundColor: notifPrefs.includeDeals ? accent.primary : cardBgColor,
+                    borderColor: notifPrefs.includeDeals ? accent.primary : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="flex-1 py-2.5 rounded-xl items-center active:opacity-75"
+                >
+                  <ThemedText
+                    style={{
+                      color: notifPrefs.includeDeals
+                        ? '#ffffff'
+                        : isDark
+                          ? '#d4d4d8'
+                          : '#3f3f46',
+                    }}
+                    className="text-xs font-montBold"
+                  >
+                    Crazy Deals
+                  </ThemedText>
+                </Pressable>
+              </View>
+
+              {/* Min Discount for Crazy Deals */}
+              {notifPrefs.includeDeals && (
+                <>
+                  <ThemedText
+                    style={{ color: accent.soft }}
+                    className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+                  >
+                    Minimum Deal Discount
+                  </ThemedText>
+                  <View className="flex-row flex-wrap gap-2 mb-5">
+                    {[50, 70, 80, 90].map((pct) => {
+                      const selected = notifPrefs.minDealDiscount === pct;
+                      return (
+                        <Pressable
+                          key={pct}
+                          onPress={() =>
+                            setNotifPrefs((p) => ({ ...p, minDealDiscount: pct }))
+                          }
+                          style={{
+                            backgroundColor: selected ? '#22c55e' : cardBgColor,
+                            borderColor: selected ? '#22c55e' : adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="px-3.5 py-1.5 rounded-full active:opacity-75"
+                        >
+                          <ThemedText
+                            style={{
+                              color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                            }}
+                            className="text-xs font-montBold"
+                          >
+                            {pct}%+ Off
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {/* Giveaway Stores (Multi-select) */}
+              {notifPrefs.includeGiveaways && (
+                <>
+                  <ThemedText
+                    style={{ color: accent.soft }}
+                    className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+                  >
+                    Giveaway Stores (Multi-select)
+                  </ThemedText>
+                  <View className="flex-row flex-wrap gap-2 mb-5">
+                    <Pressable
+                      onPress={() =>
+                        setNotifPrefs((p) => ({ ...p, giveawayPlatforms: [] }))
+                      }
+                      style={{
+                        backgroundColor:
+                          notifPrefs.giveawayPlatforms.length === 0
+                            ? accent.primary
+                            : cardBgColor,
+                        borderColor:
+                          notifPrefs.giveawayPlatforms.length === 0
+                            ? accent.primary
+                            : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color:
+                            notifPrefs.giveawayPlatforms.length === 0
+                              ? '#ffffff'
+                              : isDark
+                                ? '#d4d4d8'
+                                : '#3f3f46',
+                        }}
+                        className="text-xs font-montBold"
+                      >
+                        All
+                      </ThemedText>
+                    </Pressable>
+
+                    {GIVEAWAY_PLATFORM_OPTIONS.map((opt) => {
+                      const selected = notifPrefs.giveawayPlatforms.includes(opt.id);
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => toggleNotifGiveawayPlatform(opt.id)}
+                          style={{
+                            backgroundColor: selected ? accent.primary : cardBgColor,
+                            borderColor: selected ? accent.primary : adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="px-3 py-1.5 rounded-full active:opacity-75"
+                        >
+                          <ThemedText
+                            style={{
+                              color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                            }}
+                            className="text-xs font-montBold"
+                          >
+                            {opt.label}
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {/* Deal Stores (Multi-select) */}
+              {notifPrefs.includeDeals && (
+                <>
+                  <ThemedText
+                    style={{ color: accent.soft }}
+                    className="text-[11px] font-montBold uppercase tracking-wider mb-2"
+                  >
+                    Deal Stores (Multi-select)
+                  </ThemedText>
+                  <View className="flex-row flex-wrap gap-2 mb-4">
+                    <Pressable
+                      onPress={() => setNotifPrefs((p) => ({ ...p, dealStoreIds: [] }))}
+                      style={{
+                        backgroundColor:
+                          notifPrefs.dealStoreIds.length === 0 ? accent.primary : cardBgColor,
+                        borderColor:
+                          notifPrefs.dealStoreIds.length === 0
+                            ? accent.primary
+                            : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color:
+                            notifPrefs.dealStoreIds.length === 0
+                              ? '#ffffff'
+                              : isDark
+                                ? '#d4d4d8'
+                                : '#3f3f46',
+                        }}
+                        className="text-xs font-montBold"
+                      >
+                        All
+                      </ThemedText>
+                    </Pressable>
+
+                    {DEALS_STORE_OPTIONS.filter((s) => s.id !== 'all').map((store) => {
+                      const selected = notifPrefs.dealStoreIds.includes(store.id);
+                      return (
+                        <Pressable
+                          key={store.id}
+                          onPress={() => toggleNotifDealStore(store.id)}
+                          style={{
+                            backgroundColor: selected ? accent.primary : cardBgColor,
+                            borderColor: selected ? accent.primary : adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="px-3 py-1.5 rounded-full active:opacity-75"
+                        >
+                          <ThemedText
+                            style={{
+                              color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                            }}
+                            className="text-xs font-montBold"
+                          >
+                            {store.label}
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+            </ScrollView>
+
+            <Button
+              type="primary"
+              text="Save & Reschedule Alerts"
+              onPress={handleSaveNotifPrefs}
+              className="w-full mt-2"
+            />
+            {__DEV__ && (
+              <Button
+                type="dark"
+                text="Test Alerts Now (Log + Preview)"
+                onPress={async () => {
+                  await saveNotificationPrefs(notifPrefs);
+                  await testNotificationPrefsNow();
+                }}
+                className="w-full mt-2"
+              />
+            )}
           </View>
         </View>
       </Modal>

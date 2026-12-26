@@ -1,36 +1,261 @@
-import notifee, {
-  AlarmType,
-  AndroidImportance,
-  AndroidNotificationSetting,
-  AndroidStyle,
-  AuthorizationStatus,
-  TriggerType,
-  RepeatFrequency,
-} from '@notifee/react-native';
-import { Alert, Platform } from 'react-native';
+import { Alert, NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { openDealLink } from '@/lib/openDealLink';
 
 const CHANNEL_ID = 'giveaway_alerts';
-const API_URL = 'https://www.gamerpower.com/api/giveaways';
-
-// Storage key for exact alarms
 const ALARM_PROMPT_KEY = '@exact_alarm_prompted';
+const NOTIFICATION_PREFS_KEY = '@frapp_notification_prefs';
+
+const GAMERPOWER_BASE = 'https://www.gamerpower.com/api';
+const CHEAPSHARK_DEALS_URL = 'https://www.cheapshark.com/api/1.0/deals';
+
+const CHEAPSHARK_STORE_NAMES: Record<string, string> = {
+  '1': 'Steam',
+  '2': 'GamersGate',
+  '3': 'GreenManGaming',
+  '7': 'GOG',
+  '8': 'Origin',
+  '11': 'Humble Store',
+  '13': 'Uplay',
+  '15': 'Fanatical',
+  '21': 'WinGameStore',
+  '23': 'GameBillet',
+  '24': 'Voidu',
+  '25': 'Epic Games',
+  '27': 'Gamesplanet',
+  '28': 'Gamesload',
+  '29': '2Game',
+  '30': 'IndieGala',
+  '31': 'Blizzard',
+  '33': 'DLGamer',
+  '34': 'Noctre',
+  '35': 'DreamGame',
+};
+
+const GAMERPOWER_PLATFORM_KEYWORDS: Record<string, string[]> = {
+  pc: ['pc'],
+  steam: ['steam'],
+  'epic-games-store': ['epic'],
+  gog: ['gog'],
+  itchio: ['itch'],
+  ps4: ['playstation 4', 'ps4'],
+  ps5: ['playstation 5', 'ps5'],
+  'xbox-one': ['xbox one'],
+  'xbox-series-xs': ['xbox series'],
+  switch: ['switch'],
+  android: ['android'],
+  ios: ['ios'],
+  'drm-free': ['drm-free'],
+};
 
 /**
- * Generates trigger timestamps distributed across Morning, Afternoon, and Evening slots.
+ * Safely loads @notifee/react-native only when the native module is actually linked.
+ * Prevents "Notifee native module not found" errors in Expo Go / Web.
  */
+export function getNotifee(): any | null {
+  if (Platform.OS === 'web') return null;
+  if (!NativeModules?.NotifeeApiModule) return null;
+
+  try {
+    const mod = require('@notifee/react-native');
+    return mod?.default ? mod : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface NotificationPrefs {
+  includeGiveaways: boolean;
+  includeDeals: boolean;
+  giveawayPlatforms: string[];
+  dealStoreIds: string[];
+  minDealDiscount: number;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  includeGiveaways: true,
+  includeDeals: true,
+  giveawayPlatforms: [],
+  dealStoreIds: [],
+  minDealDiscount: 70,
+};
+
+interface AlertCandidate {
+  kind: 'giveaway' | 'deal';
+  title: string;
+  body: string;
+  imageUrl?: string;
+  openUrl: string;
+}
+
+let lastHandledNotificationKey: string | null = null;
+
+export const handleNotificationPress = async (notification?: {
+  id?: string;
+  data?: Record<string, any>;
+}) => {
+  if (!notification?.data) return;
+
+  const openUrl =
+    typeof notification.data.openUrl === 'string' && notification.data.openUrl.trim()
+      ? notification.data.openUrl.trim()
+      : typeof notification.data.dealID === 'string' && notification.data.dealID.trim()
+        ? `https://www.cheapshark.com/redirect?dealID=${notification.data.dealID.trim()}`
+        : '';
+
+  if (!openUrl) return;
+
+  const dedupeKey = `${notification.id || ''}:${openUrl}`;
+  if (lastHandledNotificationKey === dedupeKey) return;
+  lastHandledNotificationKey = dedupeKey;
+
+  setTimeout(() => {
+    if (lastHandledNotificationKey === dedupeKey) {
+      lastHandledNotificationKey = null;
+    }
+  }, 4000);
+
+  await openDealLink(openUrl);
+};
+
+export const registerNotificationPressListeners = (): (() => void) => {
+  const mod = getNotifee();
+  if (!mod) return () => {};
+
+  const notifee = mod.default;
+  const { EventType } = mod;
+
+  try {
+    notifee
+      .getInitialNotification()
+      .then((initial: any) => {
+        if (initial?.notification) {
+          handleNotificationPress(initial.notification);
+        }
+      })
+      .catch(() => {});
+
+    return notifee.onForegroundEvent(({ type, detail }: any) => {
+      if (type === EventType.PRESS && detail?.notification) {
+        handleNotificationPress(detail.notification);
+      }
+    });
+  } catch {
+    return () => {};
+  }
+};
+
+try {
+  const mod = getNotifee();
+  if (mod) {
+    const notifee = mod.default;
+    const { EventType } = mod;
+    notifee.onBackgroundEvent(async ({ type, detail }: any) => {
+      if (type === EventType.PRESS && detail?.notification) {
+        await handleNotificationPress(detail.notification);
+      }
+    });
+  }
+} catch {
+  // No-op in Expo Go
+}
+
+export const getNotificationPermissionGranted = async (): Promise<boolean> => {
+  const mod = getNotifee();
+  if (!mod) return false;
+  try {
+    const settings = await mod.default.getNotificationSettings();
+    return (
+      settings.authorizationStatus === mod.AuthorizationStatus.AUTHORIZED ||
+      settings.authorizationStatus === mod.AuthorizationStatus.PROVISIONAL
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const requestNotificationPermission = async (): Promise<boolean> => {
+  const mod = getNotifee();
+  if (!mod) return false;
+  try {
+    const settings = await mod.default.requestPermission();
+    return (
+      settings.authorizationStatus === mod.AuthorizationStatus.AUTHORIZED ||
+      settings.authorizationStatus === mod.AuthorizationStatus.PROVISIONAL
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const cancelAllScheduledNotifications = async (): Promise<void> => {
+  const mod = getNotifee();
+  if (!mod) return;
+  try {
+    await mod.default.cancelAllNotifications();
+  } catch {}
+};
+
+export const loadNotificationPrefs = async (): Promise<NotificationPrefs> => {
+  try {
+    const raw = await AsyncStorage.getItem(NOTIFICATION_PREFS_KEY);
+    if (!raw) return DEFAULT_NOTIFICATION_PREFS;
+    const parsed = JSON.parse(raw);
+    return {
+      includeGiveaways:
+        typeof parsed.includeGiveaways === 'boolean'
+          ? parsed.includeGiveaways
+          : DEFAULT_NOTIFICATION_PREFS.includeGiveaways,
+      includeDeals:
+        typeof parsed.includeDeals === 'boolean'
+          ? parsed.includeDeals
+          : DEFAULT_NOTIFICATION_PREFS.includeDeals,
+      giveawayPlatforms: Array.isArray(parsed.giveawayPlatforms)
+        ? parsed.giveawayPlatforms
+        : [],
+      dealStoreIds: Array.isArray(parsed.dealStoreIds) ? parsed.dealStoreIds : [],
+      minDealDiscount:
+        typeof parsed.minDealDiscount === 'number'
+          ? parsed.minDealDiscount
+          : DEFAULT_NOTIFICATION_PREFS.minDealDiscount,
+    };
+  } catch {
+    return DEFAULT_NOTIFICATION_PREFS;
+  }
+};
+
+export const saveNotificationPrefs = async (
+  prefs: NotificationPrefs
+): Promise<void> => {
+  await AsyncStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
+};
+
+export const formatNotificationPrefsSummary = (prefs: NotificationPrefs): string => {
+  const sources: string[] = [];
+  if (prefs.includeGiveaways) sources.push('Giveaways');
+  if (prefs.includeDeals) sources.push(`${prefs.minDealDiscount}%+ Deals`);
+  if (sources.length === 0) return 'No alert sources selected';
+
+  const storeCount = prefs.giveawayPlatforms.length + prefs.dealStoreIds.length;
+  const storeScope =
+    storeCount === 0 ? 'All stores' : `${storeCount} store filter${storeCount > 1 ? 's' : ''}`;
+  return `${sources.join(' + ')} • ${storeScope}`;
+};
+
 const generateTimeOfDayTimestamps = (): number[] => {
   const timestamps: number[] = [];
   const now = new Date();
 
   const windows = [
-    { startHour: 8, endHour: 11 },  // Morning (8:00 AM - 11:59 AM)
-    { startHour: 12, endHour: 16 }, // Afternoon (12:00 PM - 4:59 PM)
-    { startHour: 17, endHour: 21 }, // Evening (5:00 PM - 9:59 PM)
+    { startHour: 8, endHour: 11 },
+    { startHour: 12, endHour: 16 },
+    { startHour: 17, endHour: 21 },
   ];
 
   windows.forEach((window) => {
-    const randomHour = Math.floor(Math.random() * (window.endHour - window.startHour + 1)) + window.startHour;
+    const randomHour =
+      Math.floor(Math.random() * (window.endHour - window.startHour + 1)) +
+      window.startHour;
     const randomMinute = Math.floor(Math.random() * 60);
 
     const target = new Date(now);
@@ -46,20 +271,126 @@ const generateTimeOfDayTimestamps = (): number[] => {
   return timestamps.sort((a, b) => a - b);
 };
 
-/**
- * Prompts the user ONCE for Android exact alarms settings.
- */
+const shuffle = <T,>(items: T[]): T[] => [...items].sort(() => 0.5 - Math.random());
+
+async function fetchGiveawayCandidates(platforms: string[]): Promise<AlertCandidate[]> {
+  try {
+    const cleanPlatforms = platforms
+      .map((p) => String(p).trim().toLowerCase())
+      .filter((p) => p && p !== 'all');
+
+    let url = `${GAMERPOWER_BASE}/giveaways?sort-by=value`;
+    if (cleanPlatforms.length === 1) {
+      url = `${GAMERPOWER_BASE}/giveaways?platform=${encodeURIComponent(cleanPlatforms[0])}&sort-by=value`;
+    } else if (cleanPlatforms.length > 1) {
+      url = `${GAMERPOWER_BASE}/filter?platform=${encodeURIComponent(cleanPlatforms.join('.'))}&sort-by=value`;
+    }
+
+    if (__DEV__) console.log('[FRAPP NOTIF] GamerPower URL:', url);
+
+    const res = await fetch(url);
+    if (!res.ok || res.status === 201) return [];
+
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+
+    const filtered =
+      cleanPlatforms.length === 0
+        ? data
+        : data.filter((item: any) => {
+            const haystack = String(item?.platforms || '').toLowerCase();
+            return cleanPlatforms.some((slug) => {
+              const keywords = GAMERPOWER_PLATFORM_KEYWORDS[slug] || [slug];
+              return keywords.some((kw) => haystack.includes(kw));
+            });
+          });
+
+    return filtered.slice(0, 15).map((item: any) => ({
+      kind: 'giveaway',
+      title: item?.title ? `Free: ${item.title}` : 'New Giveaway Drop!',
+      body:
+        item?.worth && item.worth !== 'N/A'
+          ? `Worth ${item.worth} • Free on ${item.platforms || 'PC'}`
+          : item?.description || 'Tap to claim before stock runs out!',
+      imageUrl: item?.image || item?.thumbnail || undefined,
+      openUrl: item?.open_giveaway_url || '',
+    }));
+  } catch (err) {
+    console.warn('Failed to fetch giveaway alerts:', err);
+    return [];
+  }
+}
+
+async function fetchCrazyDealCandidates(
+  storeIds: string[],
+  minDiscount: number
+): Promise<AlertCandidate[]> {
+  try {
+    const normalizedStoreIds = storeIds
+      .map((id) => String(id).trim())
+      .filter((id) => id && id !== 'all');
+
+    const params = new URLSearchParams({
+      sortBy: 'Savings',
+      onSale: '1',
+      pageSize: '25',
+    });
+
+    if (normalizedStoreIds.length > 0) {
+      params.set('storeID', normalizedStoreIds.join(','));
+    }
+
+    const requestUrl = `${CHEAPSHARK_DEALS_URL}?${params.toString()}`;
+    if (__DEV__) console.log('[FRAPP NOTIF] CheapShark URL:', requestUrl);
+
+    const res = await fetch(requestUrl);
+    if (!res.ok) return [];
+
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+
+    return data
+      .filter((deal: any) => {
+        const savings = Math.round(parseFloat(deal?.savings || '0'));
+        const salePrice = parseFloat(deal?.salePrice || '0');
+        const storeMatch =
+          normalizedStoreIds.length === 0 ||
+          normalizedStoreIds.includes(String(deal?.storeID));
+        return storeMatch && savings >= minDiscount && salePrice > 0;
+      })
+      .slice(0, 15)
+      .map((deal: any) => {
+        const savings = Math.round(parseFloat(deal.savings));
+        const storeName = CHEAPSHARK_STORE_NAMES[String(deal.storeID)] || 'PC Store';
+        return {
+          kind: 'deal',
+          title: `🔥 ${savings}% OFF: ${deal.title}`,
+          body: `Now $${deal.salePrice} (was $${deal.normalPrice}) • ${storeName}`,
+          imageUrl: deal.thumb || undefined,
+          openUrl: deal.dealID
+            ? `https://www.cheapshark.com/redirect?dealID=${deal.dealID}`
+            : '',
+        };
+      });
+  } catch (err) {
+    console.warn('Failed to fetch crazy deal alerts:', err);
+    return [];
+  }
+}
+
 export const checkBackgroundDeliveryHealth = async (): Promise<void> => {
   if (Platform.OS !== 'android') return;
+  const mod = getNotifee();
+  if (!mod) return;
 
-  // Check for Exact Alarm permissions (Android 12+)
+  const notifee = mod.default;
   const hasPromptedAlarm = await AsyncStorage.getItem(ALARM_PROMPT_KEY);
   const settings = await notifee.getNotificationSettings();
 
-  if (!hasPromptedAlarm && settings.android.alarm === AndroidNotificationSetting.DISABLED) {
+  if (!hasPromptedAlarm && settings.android.alarm === mod.AndroidNotificationSetting.DISABLED) {
     Alert.alert(
       'Allow Exact Alarms',
-      'To receive giveaway drops right on time, allow the app to schedule exact alarms.',
+      'To receive giveaway & deal drops right on time, allow the app to schedule exact alarms.',
       [
         {
           text: 'Allow',
@@ -80,22 +411,23 @@ export const checkBackgroundDeliveryHealth = async (): Promise<void> => {
   }
 };
 
-/**
- * Fetches giveaways and schedules notifications at morning, afternoon, and evening times
- */
 export const scheduleAllGiveawayTimers = async () => {
+  const mod = getNotifee();
+  if (!mod) return;
+
+  const notifee = mod.default;
   try {
     await notifee.createChannel({
       id: CHANNEL_ID,
-      name: 'Random Giveaway Drops',
-      importance: AndroidImportance.HIGH,
+      name: 'Giveaways & Crazy Deals',
+      importance: mod.AndroidImportance.HIGH,
       vibration: true,
     });
 
     let canUseAlarmManager = true;
     if (Platform.OS === 'android') {
       const settings = await notifee.getNotificationSettings();
-      if (settings.android.alarm === AndroidNotificationSetting.DISABLED) {
+      if (settings.android.alarm === mod.AndroidNotificationSetting.DISABLED) {
         canUseAlarmManager = false;
       }
     }
@@ -104,30 +436,39 @@ export const scheduleAllGiveawayTimers = async () => {
       await notifee.cancelNotification(`giveaway-random-${i}`);
     }
 
-    let giveaways: any[] = [];
-    try {
-      const res = await fetch(API_URL);
-      if (res.ok) {
-        giveaways = await res.json();
-      }
-    } catch (err) {
-      console.warn('Network request failed, falling back to cached triggers:', err);
+    const prefs = await loadNotificationPrefs();
+    if (!prefs.includeGiveaways && !prefs.includeDeals) return;
+
+    const [giveawayPool, dealPool] = await Promise.all([
+      prefs.includeGiveaways
+        ? fetchGiveawayCandidates(prefs.giveawayPlatforms)
+        : Promise.resolve([]),
+      prefs.includeDeals
+        ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount)
+        : Promise.resolve([]),
+    ]);
+
+    const shuffledGiveaways = shuffle(giveawayPool);
+    const shuffledDeals = shuffle(dealPool);
+    const mixed: AlertCandidate[] = [];
+    const maxLen = Math.max(shuffledGiveaways.length, shuffledDeals.length);
+
+    for (let i = 0; i < maxLen && mixed.length < 3; i++) {
+      if (shuffledGiveaways[i]) mixed.push(shuffledGiveaways[i]);
+      if (shuffledDeals[i] && mixed.length < 3) mixed.push(shuffledDeals[i]);
     }
 
-    const shuffledGiveaways = [...giveaways].sort(() => 0.5 - Math.random());
     const timeOfDayTimestamps = generateTimeOfDayTimestamps();
 
     for (let i = 0; i < timeOfDayTimestamps.length; i++) {
       const timestamp = timeOfDayTimestamps[i];
-      const giveaway = shuffledGiveaways[i] || null;
+      const item = mixed[i] || null;
       const notificationId = `giveaway-random-${i}`;
 
-      const title = giveaway?.title ? `Free: ${giveaway.title}` : 'New Giveaway Drop!';
-      const body = giveaway?.worth && giveaway.worth !== 'N/A'
-        ? `Worth ${giveaway.worth} • Free on ${giveaway.platforms || 'PC'}`
-        : giveaway?.description || 'Tap to claim before stock runs out!';
-
-      const imageUrl = giveaway?.image || giveaway?.thumbnail;
+      const title = item?.title || 'New Drop on FRAPP!';
+      const body =
+        item?.body || 'Open FRAPP to check fresh freebies and steep store discounts.';
+      const imageUrl = item?.imageUrl;
 
       await notifee.createTriggerNotification(
         {
@@ -136,70 +477,153 @@ export const scheduleAllGiveawayTimers = async () => {
           body,
           android: {
             channelId: CHANNEL_ID,
-            importance: AndroidImportance.HIGH,
+            importance: mod.AndroidImportance.HIGH,
             ...(imageUrl && {
               style: {
-                type: AndroidStyle.BIGPICTURE,
+                type: mod.AndroidStyle.BIGPICTURE,
                 picture: imageUrl,
               },
             }),
-            pressAction: {
-              id: 'default',
-              launchActivity: 'default',
-            },
+            pressAction: { id: 'default', launchActivity: 'default' },
           },
           ios: {
             sound: 'default',
-            ...(imageUrl && {
-              attachments: [{ url: imageUrl }],
-            }),
-            foregroundPresentationOptions: {
-              alert: true,
-              badge: true,
-              sound: true,
-            },
+            ...(imageUrl && { attachments: [{ url: imageUrl }] }),
+            foregroundPresentationOptions: { alert: true, badge: true, sound: true },
           },
           data: {
-            openUrl: giveaway?.open_giveaway_url || '',
+            openUrl: item?.openUrl || '',
+            kind: item?.kind || 'giveaway',
           },
         },
         {
-          type: TriggerType.TIMESTAMP,
+          type: mod.TriggerType.TIMESTAMP,
           timestamp,
-          repeatFrequency: RepeatFrequency.DAILY,
+          repeatFrequency: mod.RepeatFrequency.DAILY,
           ...(canUseAlarmManager && {
-            alarmManager: {
-              type: AlarmType.SET_EXACT_AND_ALLOW_WHILE_IDLE,
-            },
+            alarmManager: { type: mod.AlarmType.SET_EXACT_AND_ALLOW_WHILE_IDLE },
           }),
         }
       );
     }
   } catch (error) {
-    console.error('Failed to schedule giveaway notifications:', error);
+    console.error('Failed to schedule notifications:', error);
   }
 };
 
-/**
- * Initialize on app launch
- */
 export const initNotifications = async () => {
-  try {
-    const settings = await notifee.requestPermission();
-    const granted =
-      settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
-      settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
+  const mod = getNotifee();
+  if (!mod) return;
 
+  try {
+    const granted = await requestNotificationPermission();
     if (granted) {
       await scheduleAllGiveawayTimers();
       await checkBackgroundDeliveryHealth();
     } else {
       Alert.alert(
         'Notifications Disabled',
-        'Enable notifications in your device settings to receive giveaway alerts.'
+        'Enable notifications in your device settings to receive giveaway & deal alerts.'
       );
     }
   } catch (error) {
     console.error('Error initializing notifications:', error);
+  }
+};
+
+/**
+ * DEV ONLY: Logs prefs + matched items to Metro.
+ * Fires real Notifee notifications on dev APK, or shows an Alert preview in Expo Go.
+ */
+export const testNotificationPrefsNow = async () => {
+  const prefs = await loadNotificationPrefs();
+
+  console.log('\n========== [FRAPP NOTIF DEBUG] ==========');
+  console.log('Saved Prefs:', JSON.stringify(prefs, null, 2));
+
+  const [giveaways, deals] = await Promise.all([
+    prefs.includeGiveaways
+      ? fetchGiveawayCandidates(prefs.giveawayPlatforms)
+      : Promise.resolve([]),
+    prefs.includeDeals
+      ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount)
+      : Promise.resolve([]),
+  ]);
+
+  console.log(`Matched Giveaways: ${giveaways.length}`);
+  if (giveaways[0]) console.log('  Sample Giveaway:', giveaways[0].title, '|', giveaways[0].body);
+
+  console.log(`Matched Crazy Deals: ${deals.length}`);
+  if (deals[0]) console.log('  Sample Deal:', deals[0].title, '|', deals[0].body);
+
+  const previews = [giveaways[0], deals[0]].filter(Boolean) as AlertCandidate[];
+
+  if (previews.length === 0) {
+    console.log('=========================================\n');
+    Alert.alert(
+      'No Matches Found',
+      'No giveaways or deals matched your current store/discount filters. Check Metro logs for details.'
+    );
+    return;
+  }
+
+  const mod = getNotifee();
+  if (!mod) {
+    console.log('(Expo Go detected — showing Alert preview instead of Notifee)');
+    console.log('=========================================\n');
+    const summary = previews.map((p) => `• ${p.title}\n  ${p.body}`).join('\n\n');
+    Alert.alert('Expo Go Alert Preview', summary, [
+      { text: 'Close', style: 'cancel' },
+      ...(previews[0]?.openUrl
+        ? [
+            {
+              text: 'Test Open Deal',
+              onPress: () => openDealLink(previews[0].openUrl),
+            },
+          ]
+        : []),
+    ]);
+    return;
+  }
+
+  const notifee = mod.default;
+  await scheduleAllGiveawayTimers();
+  const queued = await notifee.getTriggerNotifications();
+  const frappQueued = queued.filter((q: any) => q.notification.id?.startsWith('giveaway-random-'));
+
+  console.log(`Queued Daily Triggers (${frappQueued.length}):`);
+  frappQueued.forEach((q: any) => {
+    const ts = q.trigger?.timestamp;
+    console.log(
+      `  [${q.notification.id}] (${q.notification.data?.kind}) ${q.notification.title} -> ${
+        ts ? new Date(ts).toLocaleTimeString() : 'N/A'
+      }`
+    );
+  });
+  console.log('=========================================\n');
+
+  await notifee.createChannel({
+    id: CHANNEL_ID,
+    name: 'Giveaways & Crazy Deals',
+    importance: mod.AndroidImportance.HIGH,
+    vibration: true,
+  });
+
+  for (let i = 0; i < previews.length; i++) {
+    const item = previews[i];
+    await notifee.displayNotification({
+      id: `frapp-debug-preview-${i}`,
+      title: item.title,
+      body: item.body,
+      android: {
+        channelId: CHANNEL_ID,
+        importance: mod.AndroidImportance.HIGH,
+        ...(item.imageUrl && {
+          style: { type: mod.AndroidStyle.BIGPICTURE, picture: item.imageUrl },
+        }),
+        pressAction: { id: 'default', launchActivity: 'default' },
+      },
+      data: { openUrl: item.openUrl, kind: item.kind },
+    });
   }
 };

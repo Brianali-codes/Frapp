@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import notifee, { AndroidImportance } from '@notifee/react-native';
+import { getNotifee } from '@/lib/notifications';
 
 const ALERTS_STORAGE_KEY = '@frapp_price_alerts';
 
@@ -50,6 +50,12 @@ export async function removePriceAlert(id: string, gameID?: string): Promise<voi
  * Fires a Notifee notification if any game dips to or below its targetPrice.
  */
 export async function checkPriceAlerts(): Promise<void> {
+  const mod = getNotifee();
+  if (!mod) return; // Safe no-op in Expo Go / Web
+
+  const notifee = mod.default;
+  const { AndroidImportance } = mod;
+
   const alerts = await getAllPriceAlerts();
   if (alerts.length === 0) return;
 
@@ -81,7 +87,7 @@ export async function checkPriceAlerts(): Promise<void> {
 
     for (const alert of alerts) {
       const gameEntry = alert.gameID ? data[alert.gameID] : null;
-      const cheapestDeal = gameEntry?.deals?.[0]; // CheapShark returns deals sorted cheapest-first
+      const cheapestDeal = gameEntry?.deals?.[0];
       const currentLowest = cheapestDeal ? parseFloat(cheapestDeal.price) : null;
 
       if (currentLowest !== null && !Number.isNaN(currentLowest) && currentLowest <= alert.targetPrice) {
@@ -97,7 +103,6 @@ export async function checkPriceAlerts(): Promise<void> {
             dealID: cheapestDeal?.dealID || alert.id,
           },
         });
-        // Omit from remainingAlerts so it doesn't spam on every check
       } else {
         remainingAlerts.push(alert);
       }
