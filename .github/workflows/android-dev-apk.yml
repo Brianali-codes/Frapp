@@ -1,12 +1,18 @@
-name: Build Android Dev APK
+name: Build & Release Signed Android APK
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-android-dev:
+  build-android-release:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -29,26 +35,64 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install dependencies (hoisted for Expo/RN)
-        run: |
-          echo "nodeLinker: hoisted" > pnpm-workspace.yaml
-          pnpm install
+      - name: Hoist pnpm dependencies for Expo/RN
+        run: echo "nodeLinker: hoisted" > pnpm-workspace.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Run Expo Prebuild (Android)
+        env:
+          NODE_ENV: production
         run: npx expo prebuild --platform android --clean
 
-      - name: Build Debug Dev Client APK
+      - name: Decode Release Keystore & Wire Gradle Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 secret"
+            exit 1
+          fi
+
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+
+          node -e 'const fs = require("fs"); const p = "android/app/build.gradle"; let g = fs.readFileSync(p, "utf8"); const block = "\n        release {\n            storeFile file(\"release.keystore\")\n            storePassword System.getenv(\"ANDROID_KEYSTORE_PASSWORD\")\n            keyAlias System.getenv(\"ANDROID_KEY_ALIAS\")\n            keyPassword System.getenv(\"ANDROID_KEY_PASSWORD\")\n        }"; g = g.replace(/signingConfigs\s*\{/, "signingConfigs {" + block); g = g.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/, "$1signingConfig signingConfigs.release"); fs.writeFileSync(p, g, "utf8");'
+
+      - name: Assemble Signed Release APK
         working-directory: android
         env:
-          NODE_ENV: development
+          NODE_ENV: production
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Upload Dev APK Artifact
+      - name: Stage Release APK
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-manual}"
+          CLEAN_TAG="${TAG_NAME#v}"
+          APK_NAME="Frapp-v${CLEAN_TAG}-arm64.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: frapp-dev-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: frapp-release-apk
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+
+      - name: Publish Draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.APK_NAME }}
+          draft: true
+          generate_release_notes: true
