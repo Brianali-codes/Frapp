@@ -36,7 +36,8 @@ jobs:
           java-version: 17
 
       - name: Hoist pnpm dependencies for Expo/RN
-        run: echo "nodeLinker: hoisted" > pnpm-workspace.yaml
+        run: |
+          echo "nodeLinker: hoisted" > pnpm-workspace.yaml
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
