@@ -1,4 +1,5 @@
-const { withGradleProperties } = require('@expo/config-plugins');
+@'
+const { withGradleProperties } = require('expo/config-plugins');
 
 module.exports = function withArm64Only(config) {
   return withGradleProperties(config, (cfg) => {
