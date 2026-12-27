@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. v1.1.8). Leave blank to auto-read from app.json'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -13,10 +18,62 @@ jobs:
   build-android-release:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      RELEASE_TAG: ''
+      APK_NAME: ''
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (full history for changelog)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Release Tag & APK Name
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            RAW_TAG="${{ inputs.version }}"
+          else
+            RAW_TAG="$(node -p "require('./app.json').expo.version")"
+          fi
+
+          CLEAN_VER="${RAW_TAG#v}"
+          RELEASE_TAG="v${CLEAN_VER}"
+          APK_NAME="Frapp-v${CLEAN_VER}-arm64.apk"
+
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          echo "Resolved tag: ${RELEASE_TAG} | APK: ${APK_NAME}"
+
+      - name: Generate Commit Changelog
+        run: |
+          PREV_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -vx "${RELEASE_TAG}" | head -n 1 || true)"
+
+          {
+            if [ -n "${PREV_TAG}" ]; then
+              echo "## What's Changed in ${RELEASE_TAG} (since ${PREV_TAG})"
+              echo ""
+              COMMITS="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)")"
+            else
+              echo "## What's Changed in ${RELEASE_TAG}"
+              echo ""
+              COMMITS="$(git log -n 30 --no-merges --pretty=format:"- %s (%h)")"
+            fi
+
+            if [ -n "${COMMITS}" ]; then
+              echo "${COMMITS}"
+            else
+              echo "- Maintenance and release build updates."
+            fi
+
+            if [ -n "${PREV_TAG}" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
+            fi
+          } > RELEASE_NOTES.md
+
+          cat RELEASE_NOTES.md
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -76,11 +133,7 @@ jobs:
 
       - name: Stage Release APK
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-manual}"
-          CLEAN_TAG="${TAG_NAME#v}"
-          APK_NAME="Frapp-v${CLEAN_TAG}-arm64.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
-          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
@@ -91,9 +144,11 @@ jobs:
           retention-days: 14
 
       - name: Publish Draft GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.APK_NAME }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: FRAPP ${{ env.RELEASE_TAG }}
           draft: true
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
+          files: ${{ env.APK_NAME }}
+          generate_release_notes: false
