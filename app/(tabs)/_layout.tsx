@@ -1,6 +1,7 @@
-import { Tabs, usePathname, router } from 'expo-router';
-import React from 'react';
-import { Platform, View, Dimensions, TouchableOpacity } from 'react-native';
+import { Tabs } from 'expo-router';
+import React, { useCallback } from 'react';
+import { Platform, View, useWindowDimensions, Pressable } from 'react-native';
+import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useCustomTheme } from '@/context/ThemeContext';
 import { ThemedText } from '@/components/ThemedText';
 import { ChatAssistantModal } from '@/components/ChatAssistantModal';
@@ -10,17 +11,23 @@ import HeartCircle from 'iconsax-react-nativejs/dist/cjs/HeartCircle';
 import Setting from 'iconsax-react-nativejs/dist/cjs/Setting';
 
 const TABS = [
-  { name: 'index', href: '/', title: 'Get', icon: Gift },
-  { name: 'deals', href: '/deals', title: 'Deals', icon: DollarCircle },
-  { name: 'saved', href: '/saved', title: 'Saved', icon: HeartCircle },
-  { name: 'settings', href: '/settings', title: 'Set', icon: Setting },
-];
+  { name: 'index', title: 'Get', icon: Gift },
+  { name: 'deals', title: 'Deals', icon: DollarCircle },
+  { name: 'saved', title: 'Saved', icon: HeartCircle },
+  { name: 'settings', title: 'Set', icon: Setting },
+] as const;
 
-function FloatingTabBar() {
+const TAB_BAR_WIDTH = 280;
+
+const FloatingTabBar = React.memo(function FloatingTabBar({
+  state,
+  navigation,
+}: BottomTabBarProps) {
   const { themeMode, amoledEnabled, accent } = useCustomTheme();
-  const pathname = usePathname();
+  const { width: screenWidth } = useWindowDimensions();
 
   const isDark = themeMode === 'dark';
+  const activeRouteName = state.routes[state.index]?.name;
 
   const glassBgColor = isDark
     ? amoledEnabled
@@ -30,9 +37,6 @@ function FloatingTabBar() {
   const glassBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const activeCapsuleColor = accent.primary;
   const inactiveTintColor = isDark ? '#a1a1aa' : '#71717a';
-
-  const screenWidth = Dimensions.get('window').width;
-  const TAB_BAR_WIDTH = 280;
 
   return (
     <View
@@ -57,7 +61,7 @@ function FloatingTabBar() {
             backdropFilter: 'blur(20px)',
             shadowColor: '#000000',
             shadowOffset: { width: 0, height: 10 },
-            shadowOpacity: isDark ? 0.40 : 0.15,
+            shadowOpacity: isDark ? 0.4 : 0.15,
             shadowRadius: 20,
           },
           android: {
@@ -67,18 +71,18 @@ function FloatingTabBar() {
       ]}
     >
       {TABS.map((tab) => {
-        const focused = pathname === tab.href || (tab.href === '/' && pathname === '/');
+        const focused = activeRouteName === tab.name;
         const color = focused ? '#ffffff' : inactiveTintColor;
 
         return (
-          <TouchableOpacity
+          <Pressable
             key={tab.name}
-            activeOpacity={0.8}
             onPress={() => {
               if (!focused) {
-                router.replace(tab.href as any);
+                navigation.navigate(tab.name);
               }
             }}
+            hitSlop={6}
             style={{
               paddingHorizontal: focused ? 14 : 0,
               paddingVertical: 8,
@@ -90,6 +94,7 @@ function FloatingTabBar() {
               backgroundColor: focused ? activeCapsuleColor : 'transparent',
               minWidth: focused ? 75 : 40,
             }}
+            className="active:opacity-80"
           >
             <tab.icon variant={focused ? 'Bold' : 'Broken'} color={color} size={22} />
             {focused && (
@@ -101,20 +106,26 @@ function FloatingTabBar() {
                 {tab.title}
               </ThemedText>
             )}
-          </TouchableOpacity>
+          </Pressable>
         );
       })}
     </View>
   );
-}
+});
 
 export default function TabLayout() {
+  const renderTabBar = useCallback((props: BottomTabBarProps) => {
+    return <FloatingTabBar {...props} />;
+  }, []);
+
   return (
     <View style={{ flex: 1 }}>
       <Tabs
-        tabBar={() => <FloatingTabBar />}
+        tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,
+          lazy: true,
+          freezeOnBlur: true,
         }}
       >
         <Tabs.Screen name="index" />

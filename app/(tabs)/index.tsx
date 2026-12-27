@@ -175,13 +175,10 @@ function PaginationButton({ text, onPress, isDark }: PaginationButtonProps) {
     </Pressable>
   );
 }
-
 function WorthSummarySkeleton({
   isDark,
   cardBgColor,
   adaptiveBorderColor,
-  accentTint,
-  collapsed,
 }: {
   isDark: boolean;
   cardBgColor: string;
@@ -191,7 +188,6 @@ function WorthSummarySkeleton({
 }) {
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const greenShimmer = isDark ? 'rgba(34, 197, 94, 0.25)' : 'rgba(34, 197, 94, 0.2)';
-  const dividerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
 
   return (
     <View
@@ -200,35 +196,24 @@ function WorthSummarySkeleton({
         borderWidth: 1,
         borderColor: adaptiveBorderColor,
       }}
-      className="rounded-3xl px-4 py-3 mb-4 opacity-80"
+      className="rounded-3xl p-3.5 mb-4 opacity-80"
     >
       <View className="flex-row items-center justify-between">
         <View className="flex-row items-center gap-2">
           <View className="w-2 h-2 rounded-full" style={{ backgroundColor: greenShimmer }} />
-          <View className="w-20 h-2.5 rounded" style={{ backgroundColor: shimmerBg }} />
+          <View className="w-14 h-3.5 rounded" style={{ backgroundColor: shimmerBg }} />
         </View>
-        <View className="w-20 h-4 rounded-full" style={{ backgroundColor: shimmerBg }} />
+        <View className="flex-row items-center gap-2">
+          <View className="w-24 h-4 rounded" style={{ backgroundColor: greenShimmer }} />
+          <View className="w-6 h-6 rounded-full" style={{ backgroundColor: shimmerBg }} />
+        </View>
       </View>
 
-      {!collapsed && (
-        <View className="flex-row items-center justify-between gap-2 mt-3">
-          <View className="flex-row items-center flex-1">
-            <View className="pr-3.5">
-              <View className="w-10 h-5 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
-              <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-            </View>
-
-            <View style={{ width: 1, height: 30, backgroundColor: dividerBg }} />
-
-            <View className="pl-3.5">
-              <View className="w-16 h-5 rounded mb-1.5" style={{ backgroundColor: greenShimmer }} />
-              <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-            </View>
-          </View>
-
-          <View className="w-24 h-7 rounded-full" style={{ backgroundColor: accentTint }} />
-        </View>
-      )}
+      <View className="flex-row gap-2 mt-3">
+        {[1, 2, 3, 4].map((n) => (
+          <View key={n} className="w-20 h-7 rounded-full" style={{ backgroundColor: shimmerBg }} />
+        ))}
+      </View>
     </View>
   );
 }
@@ -628,31 +613,101 @@ export default function GiveawayScreen() {
     return list.filter((item) => item.title.toLowerCase().includes(normalizedSearchQuery));
   }, [giveaways, feedPrefs.hideDlcs, selectedType, normalizedSearchQuery]);
 
-  const summaryStats = useMemo(() => {
+ const summaryStats = useMemo(() => {
     let fullGames = 0;
+    let dlcLoot = 0;
+    let betaAccess = 0;
     let endingSoon = 0;
+    let newLast24h = 0;
     let computedWorth = 0;
+    let pricedCount = 0;
+
+    let topDrop: { title: string; worthNum: number; worthLabel: string } | null = null;
+    let soonestExpiring: { title: string; hoursLeft: number } | null = null;
+
+    const storeCounts: Record<string, number> = {};
+    const storeMatchers: { id: string; label: string; iconUri: string | null; terms: string[] }[] = [
+      { id: 'steam', label: 'Steam', iconUri: PLATFORMS.find((p) => p.id === 'steam')?.iconUri ?? null, terms: ['steam'] },
+      { id: 'epic-games-store', label: 'Epic', iconUri: PLATFORMS.find((p) => p.id === 'epic-games-store')?.iconUri ?? null, terms: ['epic'] },
+      { id: 'gog', label: 'GOG', iconUri: PLATFORMS.find((p) => p.id === 'gog')?.iconUri ?? null, terms: ['gog'] },
+      { id: 'itchio', label: 'itch.io', iconUri: PLATFORMS.find((p) => p.id === 'itchio')?.iconUri ?? null, terms: ['itch.io', 'itchio'] },
+      { id: 'ps5', label: 'PS5', iconUri: PLATFORMS.find((p) => p.id === 'ps5')?.iconUri ?? null, terms: ['ps5', 'playstation 5'] },
+      { id: 'ps4', label: 'PS4', iconUri: PLATFORMS.find((p) => p.id === 'ps4')?.iconUri ?? null, terms: ['ps4', 'playstation 4'] },
+      { id: 'xbox-series-xs', label: 'Xbox', iconUri: PLATFORMS.find((p) => p.id === 'xbox-series-xs')?.iconUri ?? null, terms: ['xbox'] },
+      { id: 'switch', label: 'Switch', iconUri: PLATFORMS.find((p) => p.id === 'switch')?.iconUri ?? null, terms: ['switch'] },
+      { id: 'android', label: 'Android', iconUri: PLATFORMS.find((p) => p.id === 'android')?.iconUri ?? null, terms: ['android'] },
+      { id: 'ios', label: 'iOS', iconUri: PLATFORMS.find((p) => p.id === 'ios')?.iconUri ?? null, terms: ['ios'] },
+      { id: 'drm-free', label: 'DRM-Free', iconUri: PLATFORMS.find((p) => p.id === 'drm-free')?.iconUri ?? null, terms: ['drm-free'] },
+    ];
+
     const nowMs = Date.now();
+    const twentyFourHoursMs = 24 * 60 * 60 * 1000;
     const fortyEightHoursMs = 48 * 60 * 60 * 1000;
 
     filteredGiveaways.forEach((item) => {
       const normalizedType = (item.type || '').trim().toLowerCase();
-      if (normalizedType === 'game' || (!isDlcOrLootItem(item) && normalizedType.includes('game'))) {
+      if (normalizedType.includes('beta') || normalizedType.includes('early access')) {
+        betaAccess += 1;
+      } else if (isDlcOrLootItem(item)) {
+        dlcLoot += 1;
+      } else {
         fullGames += 1;
       }
 
-      if (item.end_date && item.end_date !== 'N/A') {
-        const parsedEnd = Date.parse(item.end_date);
-        if (!Number.isNaN(parsedEnd) && parsedEnd > nowMs && parsedEnd - nowMs <= fortyEightHoursMs) {
-          endingSoon += 1;
+      // New within 24h
+      const publishedRaw = (item as any).published_date;
+      if (publishedRaw && publishedRaw !== 'N/A') {
+        const parsedPub = Date.parse(String(publishedRaw).replace(' ', 'T'));
+        if (!Number.isNaN(parsedPub) && nowMs - parsedPub >= 0 && nowMs - parsedPub <= twentyFourHoursMs) {
+          newLast24h += 1;
         }
       }
 
+      // Expiring soon + soonest expiring item
+      if (item.end_date && item.end_date !== 'N/A') {
+        const parsedEnd = Date.parse(String(item.end_date).replace(' ', 'T'));
+        if (!Number.isNaN(parsedEnd) && parsedEnd > nowMs) {
+          const diffMs = parsedEnd - nowMs;
+          if (diffMs <= fortyEightHoursMs) {
+            endingSoon += 1;
+          }
+          const hoursLeft = Math.max(1, Math.round(diffMs / (1000 * 60 * 60)));
+          if (!soonestExpiring || hoursLeft < soonestExpiring.hoursLeft) {
+            soonestExpiring = { title: item.title, hoursLeft };
+          }
+        }
+      }
+
+      // Worth + highest value drop
       const numeric = parseFloat(String(item.worth || '').replace(/[^0-9.]/g, ''));
       if (Number.isFinite(numeric) && numeric > 0) {
         computedWorth += numeric;
+        pricedCount += 1;
+        if (!topDrop || numeric > topDrop.worthNum) {
+          topDrop = {
+            title: item.title,
+            worthNum: numeric,
+            worthLabel: String(item.worth),
+          };
+        }
+      }
+
+      // Tally storefronts
+      const rawPlatforms = String((item as any).platforms || (item as any).platform || '').toLowerCase();
+      if (rawPlatforms) {
+        storeMatchers.forEach((store) => {
+          if (store.terms.some((term) => rawPlatforms.includes(term))) {
+            storeCounts[store.id] = (storeCounts[store.id] || 0) + 1;
+          }
+        });
       }
     });
+
+    const topStores = storeMatchers
+      .map((s) => ({ ...s, count: storeCounts[s.id] || 0 }))
+      .filter((s) => s.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
 
     const displayCount = feedPrefs.hideDlcs
       ? filteredGiveaways.length
@@ -664,10 +719,22 @@ export default function GiveawayScreen() {
       : worth > 0
         ? worth
         : computedWorth;
+    const avgWorth = pricedCount > 0 ? Math.round(computedWorth / pricedCount) : 0;
 
-    return { displayCount, displayWorth, fullGames, endingSoon };
+    return {
+      displayCount,
+      displayWorth,
+      avgWorth,
+      fullGames,
+      dlcLoot,
+      betaAccess,
+      endingSoon,
+      newLast24h,
+      topStores,
+      topDrop,
+      soonestExpiring,
+    };
   }, [filteredGiveaways, feedPrefs.hideDlcs, prices, worth]);
-
   const localTotalWorth = formatSecondary(summaryStats.displayWorth);
 
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -893,6 +960,14 @@ export default function GiveawayScreen() {
     `months.${monthKeys[currentMonthIndex]}`,
     monthDefaults[currentMonthIndex]
   ).slice(0, 3);
+  const fullMonthDefaults = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const fullMonth = t(
+    `months.${monthKeys[currentMonthIndex]}`,
+    fullMonthDefaults[currentMonthIndex]
+  );
 
   const isDefaultView = activePlatforms.length === 0 && selectedType === 'all' && !searchQuery;
   const hasActiveFilter = showFilterBar || selectedType !== 'all' || activePlatforms.length > 0;
@@ -1181,171 +1256,334 @@ export default function GiveawayScreen() {
           filteredGiveaways.length > 0 &&
           isDefaultView && (
             <>
-              <View
-                style={[
-                  {
-                    backgroundColor: cardBgColor,
-                    borderWidth: 1,
-                    borderColor: adaptiveBorderColor,
-                  },
-                  Platform.select({
-                    ios: {
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 2 },
-                      shadowOpacity: isDark ? 0.22 : 0.06,
-                      shadowRadius: 8,
-                    },
-                    android: { elevation: 2 },
-                  }),
-                ]}
-                className="rounded-3xl px-4 py-3 mb-4"
-              >
-                {/* Eyebrow + Collapse Toggle */}
-                <View className="flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-2 flex-1 pr-2">
-                    <View className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <ThemedText className="text-[10px] font-montBold uppercase tracking-[1.2px] opacity-65">
-                      {t('giveaways.radarLabel', 'Live Radar')}
-                    </ThemedText>
-                    {summaryCollapsed && (
-                      <ThemedText numberOfLines={1} className="text-[11px] font-montBlack opacity-90">
-                        {summaryStats.displayCount} ·{' '}
-                        <ThemedText style={{ color: '#22c55e' }} className="font-montBlack">
-                          ${Math.round(summaryStats.displayWorth).toLocaleString()}
-                        </ThemedText>
-                      </ThemedText>
-                    )}
-                  </View>
+            {(() => {
+                const totalLoaded = Math.max(1, filteredGiveaways.length);
+                const fullGamesPct = Math.round((summaryStats.fullGames / totalLoaded) * 100);
+                const dlcPct = Math.round((summaryStats.dlcLoot / totalLoaded) * 100);
+                const betaPct = Math.max(0, 100 - fullGamesPct - dlcPct);
+                const subCardBg = isDark
+                  ? amoledEnabled
+                    ? '#18181d'
+                    : '#22222a'
+                  : '#ffffff';
+                const hairlineColor = isDark
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(0, 0, 0, 0.07)';
 
-                  <Pressable
-                    onPress={handleToggleSummary}
-                    hitSlop={10}
-                    className="flex-row items-center gap-1.5 shrink-0 active:opacity-70"
+                return (
+                  <View
+                    style={{
+                      backgroundColor: cardBgColor,
+                      borderWidth: 1,
+                      borderColor: adaptiveBorderColor,
+                    }}
+                    className="rounded-3xl p-3.5 mb-4"
                   >
-                    <ThemedText
-                      style={{ color: accent.soft }}
-                      className="text-[10px] font-montBlack uppercase tracking-wider"
+                    {/* ROW 1: Date (Left) + Savings & Giveaway Count + Expand Chevron (Right) */}
+                    <Pressable
+                      onPress={handleToggleSummary}
+                      hitSlop={6}
+                      className="flex-row items-center justify-between gap-2 active:opacity-75"
                     >
-                      {shortMonth} {day}
-                    </ThemedText>
-                    <View
-                      style={{
-                        backgroundColor: isDark
-                          ? 'rgba(255, 255, 255, 0.08)'
-                          : 'rgba(0, 0, 0, 0.06)',
-                      }}
-                      className="px-2 py-0.5 rounded-full"
-                    >
-                      <ThemedText className="text-[9px] font-montBold uppercase">
-                        {summaryCollapsed ? 'Expand' : 'Slim'}
-                      </ThemedText>
-                    </View>
-                  </Pressable>
-                </View>
+                      <View className="flex-row items-center gap-2 shrink-0">
+                        <View className="w-2 h-2 rounded-full bg-emerald-500" />
+                        <ThemedText className="text-xs font-montBlack tracking-tight">
+                          {shortMonth} {day}
+                        </ThemedText>
+                      </View>
 
-                {!summaryCollapsed && (
-                  <>
-                    {/* Primary KPI Row */}
-                    <View className="flex-row items-center justify-between gap-2 mt-2.5">
-                      <View className="flex-row items-center flex-1">
-                        <View className="pr-3.5">
-                          <ThemedText className="text-xl font-montBlack leading-6 tracking-tight">
-                            {summaryStats.displayCount}
+                      <View className="flex-row items-center gap-2 shrink" style={{ minWidth: 0 }}>
+                        <View className="flex-row items-baseline gap-1.5 shrink" style={{ minWidth: 0 }}>
+                          <ThemedText
+                            style={{ color: '#e3e6e4' }}
+                            numberOfLines={1}
+                            className="text-base font-montBlack tracking-tight"
+                          >
+                            Save : 
                           </ThemedText>
-                          <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {feedPrefs.hideDlcs ? 'No-DLC Drops' : 'Active Drops'}
+                          <ThemedText
+                            style={{ color: '#22c55e' }}
+                            numberOfLines={1}
+                            className="text-base font-montBlack tracking-tight"
+                          >
+                            ${Math.round(summaryStats.displayWorth).toLocaleString()}
+                          </ThemedText>
+                          <ThemedText className="text-[11px] font-montBold opacity-40">
+                            ·
+                          </ThemedText>
+                          <ThemedText
+                            numberOfLines={1}
+                            className="text-xs font-montBold opacity-80"
+                          >
+                            {summaryStats.displayCount}{' '}
+                            {summaryStats.displayCount === 1 ? 'drop' : 'drops'}
                           </ThemedText>
                         </View>
 
                         <View
                           style={{
-                            width: 1,
-                            height: 30,
                             backgroundColor: isDark
-                              ? 'rgba(255, 255, 255, 0.09)'
-                              : 'rgba(0, 0, 0, 0.08)',
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(0,0,0,0.06)',
                           }}
-                        />
-
-                        <View className="pl-3.5 flex-shrink">
-                          <ThemedText
-                            style={{ color: '#22c55e' }}
-                            numberOfLines={1}
-                            className="text-xl font-montBlack leading-6 tracking-tight"
+                          className="w-6 h-6 rounded-full items-center justify-center shrink-0"
+                        >
+                          <View
+                            style={{
+                              transform: [{ rotate: summaryCollapsed ? '90deg' : '-90deg' }],
+                            }}
                           >
-                            ${Math.round(summaryStats.displayWorth).toLocaleString()}
-                          </ThemedText>
-                          <ThemedText
-                            numberOfLines={1}
-                            className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-0.5"
-                          >
-                            {localTotalWorth || 'Free Worth'}
-                          </ThemedText>
+                            <ArrowRight2
+                              size="12"
+                              color={isDark ? '#e4e4e7' : '#3f3f46'}
+                              variant="Linear"
+                            />
+                          </View>
                         </View>
                       </View>
+                    </Pressable>
 
-                      {summaryStats.fullGames > 0 && (
-                        <Pressable
-                          onPress={() => handleTypeChange('game')}
+                    {/* ROW 2: Horizontal Store Badges with Counts */}
+                    {summaryStats.topStores.length > 0 && (
+                      <ScrollView
+                        horizontal
+                        nestedScrollEnabled
+                        showsHorizontalScrollIndicator={false}
+                        className="mt-3"
+                        contentContainerStyle={{ gap: 7, paddingRight: 4 }}
+                      >
+                        {summaryStats.topStores.map((store) => (
+                          <Pressable
+                            key={store.id}
+                            onPress={() => handlePlatformChange(store.id)}
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1.5 active:opacity-70"
+                          >
+                            {store.iconUri ? (
+                              <Image
+                                source={{ uri: store.iconUri }}
+                                style={{ width: 13, height: 13 }}
+                                contentFit="contain"
+                              />
+                            ) : (
+                              <Shop size="12" color={accent.primary} variant="Bold" />
+                            )}
+                            <ThemedText className="text-[11px] font-montBold">
+                              {store.label}
+                            </ThemedText>
+                            <View
+                              style={{ backgroundColor: accent.tintBg }}
+                              className="px-1.5 py-0.5 rounded-full"
+                            >
+                              <ThemedText
+                                style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                                className="text-[10px] font-montBlack"
+                              >
+                                {store.count}
+                              </ThemedText>
+                            </View>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    )}
+
+                    {/* EXPANDED DRAWER: Currency, Activity, Breakdown & Highest Value */}
+                    {!summaryCollapsed && (
+                      <View
+                        style={{ borderTopWidth: 1, borderColor: hairlineColor }}
+                        className="mt-3 pt-3 gap-2.5"
+                      >
+                        {/* 2-Column Info Grid */}
+                        <View className="flex-row gap-2">
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                              minWidth: 0,
+                            }}
+                            className="flex-1 rounded-2xl px-3 py-2.5"
+                          >
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
+                            >
+                              {localTotalWorth ? 'Local Value' : 'Avg. Per Drop'}
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.8}
+                              className="text-sm font-montBlack mt-0.5"
+                            >
+                              {localTotalWorth ||
+                                (summaryStats.avgWorth > 0 ? `~$${summaryStats.avgWorth}` : 'Free')}
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[10px] font-mont text-zinc-500 dark:text-zinc-400 mt-0.5"
+                            >
+                              {localTotalWorth && summaryStats.avgWorth > 0
+                                ? `~$${summaryStats.avgWorth} avg / drop`
+                                : `${summaryStats.fullGames} full games`}
+                            </ThemedText>
+                          </View>
+
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor:
+                                summaryStats.endingSoon > 0
+                                  ? 'rgba(244, 63, 94, 0.28)'
+                                  : adaptiveBorderColor,
+                              borderWidth: 1,
+                              minWidth: 0,
+                            }}
+                            className="flex-1 rounded-2xl px-3 py-2.5"
+                          >
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
+                            >
+                              Activity
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              style={{
+                                color: summaryStats.endingSoon > 0 ? urgencyColor : undefined,
+                              }}
+                              className="text-sm font-montBlack mt-0.5"
+                            >
+                              {summaryStats.endingSoon > 0
+                                ? `${summaryStats.endingSoon} ending <48h`
+                                : `${summaryStats.fullGames} full games`}
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[10px] font-mont text-zinc-500 dark:text-zinc-400 mt-0.5"
+                            >
+                              {summaryStats.newLast24h > 0
+                                ? `+${summaryStats.newLast24h} added today`
+                                : `${shortMonth} ${day}, ${now.getFullYear()}`}
+                            </ThemedText>
+                          </View>
+                        </View>
+
+                        {/* Content Mix Bar + Tappable Type Filters */}
+                        <View
                           style={{
-                            backgroundColor: accent.tintBg,
-                            borderColor: isDark
-                              ? 'rgba(255, 255, 255, 0.08)'
-                              : 'rgba(0, 0, 0, 0.06)',
+                            backgroundColor: subCardBg,
+                            borderColor: adaptiveBorderColor,
                             borderWidth: 1,
                           }}
-                          className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-70"
+                          className="rounded-2xl px-3 py-2.5"
                         >
-                          <Game
-                            size="11"
-                            color={isDark ? accent.iconDark : accent.iconLight}
-                            variant="Bold"
-                          />
-                          <ThemedText
-                            style={{ color: isDark ? accent.iconDark : accent.iconLight }}
-                            className="text-[10px] font-montBlack tracking-tight"
+                          <View
+                            style={{
+                              backgroundColor: isDark
+                                ? 'rgba(255,255,255,0.08)'
+                                : 'rgba(0,0,0,0.08)',
+                            }}
+                            className="w-full h-1.5 rounded-full overflow-hidden flex-row"
                           >
-                            {summaryStats.fullGames} Full Games
-                          </ThemedText>
-                          <ArrowRight2
-                            size="10"
-                            color={isDark ? accent.iconDark : accent.iconLight}
-                            variant="Linear"
-                          />
-                        </Pressable>
-                      )}
-                    </View>
+                            {fullGamesPct > 0 && (
+                              <View
+                                style={{ width: `${fullGamesPct}%`, backgroundColor: accent.primary }}
+                                className="h-full"
+                              />
+                            )}
+                            {!feedPrefs.hideDlcs && dlcPct > 0 && (
+                              <View
+                                style={{ width: `${dlcPct}%`, backgroundColor: '#22c55e' }}
+                                className="h-full"
+                              />
+                            )}
+                            {betaPct > 0 && (
+                              <View
+                                style={{ width: `${betaPct}%`, backgroundColor: '#f59e0b' }}
+                                className="h-full"
+                              />
+                            )}
+                          </View>
 
-                    {/* Conditional Urgency Footer */}
-                    {summaryStats.endingSoon > 0 && (
-                      <View
-                        style={{
-                          borderTopWidth: 1,
-                          borderColor: isDark
-                            ? 'rgba(255, 255, 255, 0.06)'
-                            : 'rgba(0, 0, 0, 0.05)',
-                        }}
-                        className="flex-row items-center justify-between pt-2 mt-2.5"
-                      >
-                        <View className="flex-row items-center gap-1.5 flex-1 pr-2">
-                          <TimerStart size="12" color={urgencyColor} variant="Bold" />
-                          <ThemedText
-                            style={{ color: urgencyColor }}
-                            numberOfLines={1}
-                            className="text-[10px] font-montBold"
-                          >
-                            {summaryStats.endingSoon}{' '}
-                            {summaryStats.endingSoon === 1 ? 'giveaway' : 'giveaways'} expiring within 48h
-                          </ThemedText>
+                          <View className="flex-row items-center flex-wrap gap-x-3.5 gap-y-1 mt-2">
+                            <Pressable
+                              onPress={() => handleTypeChange('game')}
+                              hitSlop={6}
+                              className="flex-row items-center gap-1.5 active:opacity-65"
+                            >
+                              <View style={{ backgroundColor: accent.primary }} className="w-2 h-2 rounded-full" />
+                              <ThemedText className="text-[10px] font-montBold">
+                                {summaryStats.fullGames} Games
+                              </ThemedText>
+                            </Pressable>
+
+                            {!feedPrefs.hideDlcs && summaryStats.dlcLoot > 0 && (
+                              <Pressable
+                                onPress={() => handleTypeChange('loot')}
+                                hitSlop={6}
+                                className="flex-row items-center gap-1.5 active:opacity-65"
+                              >
+                                <View style={{ backgroundColor: '#22c55e' }} className="w-2 h-2 rounded-full" />
+                                <ThemedText className="text-[10px] font-montBold opacity-80">
+                                  {summaryStats.dlcLoot} DLC &amp; Loot
+                                </ThemedText>
+                              </Pressable>
+                            )}
+
+                            {summaryStats.betaAccess > 0 && (
+                              <Pressable
+                                onPress={() => handleTypeChange('beta')}
+                                hitSlop={6}
+                                className="flex-row items-center gap-1.5 active:opacity-65"
+                              >
+                                <View style={{ backgroundColor: '#f59e0b' }} className="w-2 h-2 rounded-full" />
+                                <ThemedText className="text-[10px] font-montBold opacity-80">
+                                  {summaryStats.betaAccess} Beta
+                                </ThemedText>
+                              </Pressable>
+                            )}
+                          </View>
                         </View>
-                        <ThemedText className="text-[9px] font-montBold uppercase tracking-wider opacity-50">
-                          {t('giveaways.loadedSlice', 'Loaded feed')}
-                        </ThemedText>
+
+                        {/* Highest Value Spotlight Card */}
+                        {summaryStats.topDrop && (
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="rounded-2xl px-3 py-2.5 flex-row items-center justify-between gap-3"
+                          >
+                            <View className="flex-1" style={{ minWidth: 0 }}>
+                              <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                                Highest Value
+                              </ThemedText>
+                              <ThemedText
+                                numberOfLines={1}
+                                className="text-xs font-montBlack tracking-tight mt-0.5"
+                              >
+                                {summaryStats.topDrop.title}
+                              </ThemedText>
+                            </View>
+
+                            <View className="bg-emerald-500/15 px-2.5 py-1 rounded-full shrink-0">
+                              <ThemedText className="text-[11px] font-montBlack text-emerald-500">
+                                {summaryStats.topDrop.worthLabel}
+                              </ThemedText>
+                            </View>
+                          </View>
+                        )}
                       </View>
                     )}
-                  </>
-                )}
-              </View>
+                  </View>
+                );
+              })()}
 
               <HighestWorthCarousel />
             </>

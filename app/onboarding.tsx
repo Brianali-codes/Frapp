@@ -7,38 +7,60 @@ import {
   Animated,
   AppState,
   Text,
+  Modal,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import LottieView from 'lottie-react-native';
-import SecuritySafe from 'iconsax-react-nativejs/dist/cjs/SecuritySafe';
-import Eye from 'iconsax-react-nativejs/dist/cjs/Eye';
 import ArrowRight2 from 'iconsax-react-nativejs/dist/cjs/ArrowRight2';
-import TickCircle from 'iconsax-react-nativejs/dist/cjs/TickCircle';
-import Notification from 'iconsax-react-nativejs/dist/cjs/Notification';
-import TimerStart from 'iconsax-react-nativejs/dist/cjs/TimerStart';
-import ShieldTick from 'iconsax-react-nativejs/dist/cjs/ShieldTick';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
 import Sun1 from 'iconsax-react-nativejs/dist/cjs/Sun1';
-import Gift from 'iconsax-react-nativejs/dist/cjs/Gift';
-import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
-import Lock1 from 'iconsax-react-nativejs/dist/cjs/Lock1';
-import ColorSwatch from 'iconsax-react-nativejs/dist/cjs/ColorSwatch';
+import CloseCircle from 'iconsax-react-nativejs/dist/cjs/CloseCircle';
 
 import { ThemedText } from '@/components/ThemedText';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { ACCENT_OPTIONS, AccentColorId, useCustomTheme } from '@/context/ThemeContext';
-import { getNotifee } from '@/lib/notifications';
+import {
+  getNotifee,
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+  DEFAULT_NOTIFICATION_PREFS,
+  NotificationPrefs,
+  scheduleAllGiveawayTimers,
+} from '@/lib/notifications';
+import {
+  GIVEAWAY_PLATFORM_OPTIONS,
+  DEALS_STORE_OPTIONS,
+} from '@/lib/feedPrefs';
 
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 4;
+const INITIAL_VISIBLE_STORES = 6;
 
-const TRACKED_STORES = [
-  { name: 'Steam', icon: 'https://www.svgrepo.com/show/452107/steam.svg' },
-  { name: 'Epic', icon: 'https://www.cheapshark.com/img/stores/icons/24.png' },
-  { name: 'GOG', icon: 'https://www.cheapshark.com/img/stores/icons/6.png' },
-  { name: 'itch.io', icon: 'https://www.svgrepo.com/show/452232/itch-io.svg' },
+const SUPPORTED_STORES = [
+  'Steam',
+  'Epic Games',
+  'GOG',
+  'Humble Store',
+  'Fanatical',
+  'itch.io',
+  'GreenManGaming',
+  'Ubisoft Store',
+  'PlayStation 5',
+  'PlayStation 4',
+  'Xbox Series X|S',
+  'Xbox One',
+  'Nintendo Switch',
+  'Android',
+  'iOS',
+  'DRM-Free',
+  'GamersGate',
+  'Origin / EA',
+  'WinGameStore',
+  'Gamesplanet',
+  'IndieGala',
+  'Blizzard',
 ];
 
 const fireHaptic = (kind: 'light' | 'medium' | 'success' = 'light') => {
@@ -61,6 +83,11 @@ export default function OnboardingScreen() {
 
   const [currentStep, setCurrentStep] = useState(1);
   const [agreed, setAgreed] = useState(false);
+  const [storesExpanded, setStoresExpanded] = useState(false);
+
+  // Notification Preferences State (synced with Settings)
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
 
   // Permission States
   const [pushGranted, setPushGranted] = useState(false);
@@ -82,8 +109,14 @@ export default function OnboardingScreen() {
   const isDark = themeMode === 'dark';
   const cardBgColor = isDark ? (amoledEnabled ? '#111114' : '#26262f') : '#f1f2f6';
   const elevatedBg = isDark ? (amoledEnabled ? '#18181d' : '#1e1e26') : '#ffffff';
+  const modalBgColor = isDark ? (amoledEnabled ? '#111114' : '#1e1e26') : '#ffffff';
   const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
+  const subtleTextColor = isDark ? '#a1a1aa' : '#52525b';
   const accentTextColor = isDark ? accent.iconDark : accent.iconLight;
+
+  useEffect(() => {
+    loadNotificationPrefs().then(setNotifPrefs);
+  }, []);
 
   const checkCurrentPermissions = useCallback(async () => {
     const notifeeMod = getNotifee();
@@ -110,7 +143,6 @@ export default function OnboardingScreen() {
     }
   }, []);
 
-  // Refresh permission states on step change and whenever user returns from Android Settings
   useEffect(() => {
     checkCurrentPermissions();
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -121,6 +153,39 @@ export default function OnboardingScreen() {
 
     return () => subscription.remove();
   }, [currentStep, checkCurrentPermissions]);
+
+  const toggleNotifGiveawayPlatform = (platformId: string) => {
+    fireHaptic('light');
+    setNotifPrefs((prev) => ({
+      ...prev,
+      giveawayPlatforms: prev.giveawayPlatforms.includes(platformId)
+        ? prev.giveawayPlatforms.filter((id) => id !== platformId)
+        : [...prev.giveawayPlatforms, platformId],
+    }));
+  };
+
+  const toggleNotifDealStore = (storeId: string) => {
+    fireHaptic('light');
+    setNotifPrefs((prev) => ({
+      ...prev,
+      dealStoreIds: prev.dealStoreIds.includes(storeId)
+        ? prev.dealStoreIds.filter((id) => id !== storeId)
+        : [...prev.dealStoreIds, storeId],
+    }));
+  };
+
+  const persistNotifPrefs = async (prefsToSave: NotificationPrefs) => {
+    await saveNotificationPrefs(prefsToSave);
+    if (pushGranted) {
+      await scheduleAllGiveawayTimers();
+    }
+  };
+
+  const handleSaveNotifPrefs = async () => {
+    fireHaptic('success');
+    setNotifModalVisible(false);
+    await persistNotifPrefs(notifPrefs);
+  };
 
   const handleRequestPush = async () => {
     fireHaptic('medium');
@@ -138,7 +203,10 @@ export default function OnboardingScreen() {
         settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
         settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
       setPushGranted(isOk);
-      if (isOk) fireHaptic('success');
+      if (isOk) {
+        fireHaptic('success');
+        await scheduleAllGiveawayTimers();
+      }
     } catch (err) {
       console.error('Push permission error:', err);
     }
@@ -172,6 +240,10 @@ export default function OnboardingScreen() {
   };
 
   const handleNextStep = () => {
+    if (currentStep === 2) {
+      persistNotifPrefs(notifPrefs).catch(() => {});
+    }
+
     if (currentStep < TOTAL_STEPS) {
       fireHaptic('light');
       setCurrentStep((prev) => prev + 1);
@@ -183,7 +255,7 @@ export default function OnboardingScreen() {
 
   const handleCtaPressIn = () => {
     Animated.spring(ctaScale, {
-      toValue: 0.97,
+      toValue: 0.98,
       useNativeDriver: true,
       speed: 50,
       bounciness: 4,
@@ -199,13 +271,31 @@ export default function OnboardingScreen() {
     }).start();
   };
 
-  const isCtaDisabled = currentStep === 3 && !agreed;
-  const readyPermissionsCount = (pushGranted ? 1 : 0) + (alarmGranted ? 1 : 0);
+  const isCtaDisabled = currentStep === TOTAL_STEPS && !agreed;
+  const visibleStores = storesExpanded
+    ? SUPPORTED_STORES
+    : SUPPORTED_STORES.slice(0, INITIAL_VISIBLE_STORES);
+  const hiddenStoresCount = SUPPORTED_STORES.length - INITIAL_VISIBLE_STORES;
+
+  const selectedGiveawayLabels = notifPrefs.giveawayPlatforms.map(
+    (id) => GIVEAWAY_PLATFORM_OPTIONS.find((opt) => opt.id === id)?.label || id
+  );
+  const selectedDealLabels = notifPrefs.dealStoreIds.map(
+    (id) => DEALS_STORE_OPTIONS.find((opt) => opt.id === id)?.label || id
+  );
+  const combinedSelectedStores = Array.from(
+    new Set([
+      ...(notifPrefs.includeGiveaways ? selectedGiveawayLabels : []),
+      ...(notifPrefs.includeDeals ? selectedDealLabels : []),
+    ])
+  );
+  const hasAnyAlertEnabled = notifPrefs.includeGiveaways || notifPrefs.includeDeals;
+  const hasCustomStores = combinedSelectedStores.length > 0;
 
   return (
     <View style={{ flex: 1, backgroundColor }} className="px-5 pt-14 pb-8 justify-between">
       {/* --- TOP NAVIGATION & PROGRESS BAR --- */}
-      <View className="flex-row items-center justify-between mb-3">
+      <View className="flex-row items-center justify-between mb-4">
         <View className="w-10">
           {currentStep > 1 && (
             <Pressable
@@ -227,15 +317,15 @@ export default function OnboardingScreen() {
 
         <View className="items-center">
           <View className="flex-row items-center gap-1.5">
-            {[1, 2, 3].map((step) => {
+            {[1, 2, 3, 4].map((step) => {
               const isActive = step === currentStep;
               const isPast = step < currentStep;
               return (
                 <View
                   key={step}
                   style={{
-                    width: isActive ? 26 : 8,
-                    height: 6,
+                    width: isActive ? 24 : 8,
+                    height: 5,
                     borderRadius: 999,
                     backgroundColor: isActive
                       ? accent.primary
@@ -249,8 +339,8 @@ export default function OnboardingScreen() {
               );
             })}
           </View>
-          <ThemedText className="text-[9px] font-montBold uppercase tracking-widest opacity-50 mt-1.5">
-            Step {currentStep} of {TOTAL_STEPS}
+          <ThemedText className="text-[10px] font-montBold opacity-45 mt-1.5">
+            {currentStep} / {TOTAL_STEPS}
           </ThemedText>
         </View>
 
@@ -279,35 +369,23 @@ export default function OnboardingScreen() {
 
       {/* --- STEP BODY (PLAIN VIEW FOR ANDROID FABRIC STABILITY) --- */}
       <View style={{ flex: 1 }}>
-        {/* ================= STEP 1: WELCOME SHOWCASE ================= */}
+        {/* ================= STEP 1: WELCOME & SUPPORTED STORES ================= */}
         {currentStep === 1 && (
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
               flexGrow: 1,
               justifyContent: 'space-between',
-              paddingVertical: 12,
+              paddingVertical: 8,
             }}
           >
             <View className="items-center">
               <View
-                style={[
-                  {
-                    backgroundColor: accent.primary,
-                    borderColor: accent.tintBg,
-                    borderWidth: 3,
-                  },
-                  Platform.select({
-                    ios: {
-                      shadowColor: accent.primary,
-                      shadowOffset: { width: 0, height: 8 },
-                      shadowOpacity: 0.35,
-                      shadowRadius: 14,
-                    },
-                    android: { elevation: 6 },
-                  }),
-                ]}
-                className="w-16 h-16 rounded-3xl overflow-hidden mb-3.5"
+                style={{
+                  borderColor: adaptiveBorderColor,
+                  borderWidth: 1,
+                }}
+                className="w-14 h-14 rounded-2xl overflow-hidden mb-3.5"
               >
                 <Image
                   source={require('@/assets/images/FRAPP_ICON1.png')}
@@ -320,21 +398,15 @@ export default function OnboardingScreen() {
                 {t('onboarding.welcome', { defaultValue: 'Welcome to Frapp' })}
               </ThemedText>
 
-              <View
-                style={{
-                  backgroundColor: accent.tintBg,
-                  borderColor: accent.primary,
-                  borderWidth: 1,
-                }}
-                className="px-3 py-1 rounded-full mt-2"
+              <ThemedText
+                style={{ color: subtleTextColor }}
+                className="text-center text-xs leading-relaxed font-mont px-4 mt-2"
               >
-                <ThemedText
-                  style={{ color: accentTextColor }}
-                  className="font-montBlack text-[10px] uppercase tracking-wider"
-                >
-                  {t('onboarding.title2', { defaultValue: 'Giveaways & Deals in One Radar' })}
-                </ThemedText>
-              </View>
+                {t('onboarding.description', {
+                  defaultValue:
+                    'Keep-forever game giveaways and live store discounts in one place. Local-first, no ads, no accounts.',
+                })}
+              </ThemedText>
             </View>
 
             <View
@@ -343,22 +415,9 @@ export default function OnboardingScreen() {
                 borderColor: adaptiveBorderColor,
                 borderWidth: 1,
               }}
-              className="w-full max-w-sm self-center rounded-3xl p-4 my-5 overflow-hidden relative"
+              className="w-full max-w-md self-center rounded-3xl p-4 my-5"
             >
-              <View
-                pointerEvents="none"
-                style={{
-                  backgroundColor: accent.tintBg,
-                  width: 150,
-                  height: 150,
-                  borderRadius: 999,
-                  position: 'absolute',
-                  top: -50,
-                  right: -40,
-                }}
-              />
-
-              <View className="w-full h-48 items-center justify-center">
+              <View className="w-full h-44 items-center justify-center">
                 <LottieView
                   source={require('@/assets/images/onboarding-anim.json')}
                   autoPlay
@@ -373,365 +432,509 @@ export default function OnboardingScreen() {
                   borderTopWidth: 1,
                   borderColor: adaptiveBorderColor,
                 }}
-                className="flex-row items-center justify-between pt-3 mt-1"
+                className="pt-3.5 mt-2"
               >
-                <ThemedText className="text-[10px] font-montBold uppercase tracking-wider opacity-60">
-                  Tracking
-                </ThemedText>
-                <View className="flex-row items-center gap-2">
-                  {TRACKED_STORES.map((store) => (
+                <View className="flex-row items-center justify-between mb-2.5">
+                  <ThemedText className="text-[11px] font-montBold tracking-tight">
+                    Supported stores & platforms
+                  </ThemedText>
+                  <ThemedText
+                    style={{ color: accentTextColor }}
+                    className="text-[10px] font-montBold"
+                  >
+                    {SUPPORTED_STORES.length} supported
+                  </ThemedText>
+                </View>
+
+                <View className="flex-row flex-wrap gap-1.5">
+                  {visibleStores.map((storeName) => (
                     <View
-                      key={store.name}
+                      key={storeName}
                       style={{
                         backgroundColor: elevatedBg,
                         borderColor: adaptiveBorderColor,
                         borderWidth: 1,
                       }}
-                      className="flex-row items-center gap-1 px-2 py-1 rounded-full"
+                      className="px-2 py-1 rounded-full"
                     >
-                      <Image
-                        source={{ uri: store.icon }}
-                        style={{ width: 12, height: 12, borderRadius: 2 }}
-                        contentFit="contain"
-                      />
-                      <ThemedText className="text-[9px] font-montBold">
-                        {store.name}
+                      <ThemedText className="text-[10px] font-montBold opacity-85">
+                        {storeName}
                       </ThemedText>
                     </View>
                   ))}
+
+                  <Pressable
+                    onPress={() => {
+                      fireHaptic('light');
+                      setStoresExpanded((prev) => !prev);
+                    }}
+                    style={{
+                      backgroundColor: accent.tintBg,
+                      borderColor: accent.primary,
+                      borderWidth: 1,
+                    }}
+                    className="px-2.5 py-1 rounded-full active:opacity-75"
+                  >
+                    <ThemedText
+                      style={{ color: accentTextColor }}
+                      className="text-[10px] font-montBold"
+                    >
+                      {storesExpanded ? 'Show less' : `+${hiddenStoresCount} more`}
+                    </ThemedText>
+                  </Pressable>
                 </View>
               </View>
             </View>
 
-            <View className="w-full max-w-md self-center">
-              <ThemedText className="text-center font-montBlack text-base leading-snug tracking-tight mb-1.5">
-                {t('onboarding.title', {
-                  defaultValue: 'Never miss a free game drop again.',
-                })}
-              </ThemedText>
-              <ThemedText className="text-zinc-500 dark:text-zinc-400 text-center text-xs leading-relaxed font-mont px-2 mb-4">
-                {t('onboarding.description', {
-                  defaultValue:
-                    '100% free keep-forever giveaways and live store discounts—aggregated locally with zero ads or accounts.',
-                })}
-              </ThemedText>
-
-              <View className="flex-row items-center justify-center flex-wrap gap-2">
-                <View
-                  style={{ backgroundColor: cardBgColor, borderColor: adaptiveBorderColor, borderWidth: 1 }}
-                  className="px-3 py-1.5 rounded-full flex-row items-center gap-1.5"
-                >
-                  <Gift size="12" color="#22c55e" variant="Bold" />
-                  <ThemedText className="text-[10px] font-montBold">100% Free Drops</ThemedText>
-                </View>
-                <View
-                  style={{ backgroundColor: cardBgColor, borderColor: adaptiveBorderColor, borderWidth: 1 }}
-                  className="px-3 py-1.5 rounded-full flex-row items-center gap-1.5"
-                >
-                  <Flash size="12" color={accent.soft} variant="Bold" />
-                  <ThemedText className="text-[10px] font-montBold">Live Price Alerts</ThemedText>
-                </View>
-                <View
-                  style={{ backgroundColor: cardBgColor, borderColor: adaptiveBorderColor, borderWidth: 1 }}
-                  className="px-3 py-1.5 rounded-full flex-row items-center gap-1.5"
-                >
-                  <Lock1 size="12" color={accentTextColor} variant="Bold" />
-                  <ThemedText className="text-[10px] font-montBold">Zero Ads</ThemedText>
-                </View>
-              </View>
-            </View>
+            <View className="h-1" />
           </ScrollView>
         )}
 
-        {/* ================= STEP 2: ALERTS & STYLE ================= */}
+        {/* ================= STEP 2: SIMPLE NOTIFICATION PREFERENCES ================= */}
         {currentStep === 2 && (
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
               flexGrow: 1,
-              justifyContent: 'space-between',
-              paddingVertical: 12,
+              justifyContent: 'center',
+              paddingVertical: 10,
             }}
           >
-            <View className="items-center mb-4">
-              <View
-                style={{
-                  backgroundColor: accent.tintBg,
-                  borderColor: accent.primary,
-                  borderWidth: 1,
-                }}
-                className="w-14 h-14 rounded-2xl items-center justify-center mb-3"
+            <View className="w-full max-w-md self-center">
+              <ThemedText className="text-2xl font-montBlack tracking-tight mb-1.5">
+                What should we alert you about?
+              </ThemedText>
+              <ThemedText
+                style={{ color: subtleTextColor }}
+                className="text-xs leading-relaxed font-mont mb-5"
               >
-                <ShieldTick size="28" color={accent.primary} variant="Bold" />
-              </View>
-
-              <ThemedText className="text-2xl font-montBlack tracking-tight text-center">
-                {t('onboarding.permissionsTitle', { defaultValue: 'Stay Ahead of Drops' })}
+                Choose what kind of drops you want to hear about. You can change this anytime in Settings.
               </ThemedText>
 
-              <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs text-center px-4 mt-1.5 leading-relaxed font-mont">
-                {t('onboarding.permissionsSubtitle', {
-                  defaultValue:
-                    'Enable alerts so Frapp can ping you before free games expire. Everything is optional and adjustable anytime in Settings.',
-                })}
-              </ThemedText>
-
-              <View
-                style={{
-                  backgroundColor:
-                    readyPermissionsCount === 2 ? 'rgba(34, 197, 94, 0.14)' : cardBgColor,
-                  borderColor:
-                    readyPermissionsCount === 2 ? 'rgba(34, 197, 94, 0.35)' : adaptiveBorderColor,
-                  borderWidth: 1,
-                }}
-                className="px-3 py-1 rounded-full mt-3 flex-row items-center gap-1.5"
-              >
-                <View
-                  style={{
-                    backgroundColor: readyPermissionsCount === 2 ? '#22c55e' : accent.primary,
+              <View className="gap-3">
+                {/* 1. Free Games Toggle Card */}
+                <Pressable
+                  onPress={() => {
+                    fireHaptic('light');
+                    setNotifPrefs((p) => ({ ...p, includeGiveaways: !p.includeGiveaways }));
                   }}
-                  className="w-1.5 h-1.5 rounded-full"
-                />
-                <ThemedText
                   style={{
-                    color: readyPermissionsCount === 2 ? '#22c55e' : undefined,
-                  }}
-                  className="text-[10px] font-montBold"
-                >
-                  {readyPermissionsCount === 2
-                    ? 'All alerts ready'
-                    : `${readyPermissionsCount}/2 permissions enabled`}
-                </ThemedText>
-              </View>
-            </View>
-
-            <View className="w-full max-w-md self-center gap-3 my-2">
-              {/* 1. Push Notifications Card */}
-              <View
-                style={[
-                  {
                     backgroundColor: cardBgColor,
-                    borderColor: pushGranted ? 'rgba(34, 197, 94, 0.35)' : adaptiveBorderColor,
+                    borderColor: notifPrefs.includeGiveaways ? accent.primary : adaptiveBorderColor,
                     borderWidth: 1,
-                  },
-                  Platform.select({
-                    ios: {
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 3 },
-                      shadowOpacity: isDark ? 0.22 : 0.06,
-                      shadowRadius: 8,
-                    },
-                    android: { elevation: 2 },
-                  }),
-                ]}
-                className="flex-row items-center justify-between p-4 rounded-3xl"
-              >
-                <View className="flex-row items-center gap-3 flex-1 mr-3">
+                  }}
+                  className="p-4 rounded-3xl flex-row items-center justify-between gap-3 active:opacity-85"
+                >
+                  <View className="flex-1">
+                    <ThemedText className="font-montBlack text-sm tracking-tight">
+                      Free games to keep
+                    </ThemedText>
+                    <ThemedText
+                      style={{ color: subtleTextColor }}
+                      className="text-[11px] leading-snug font-mont mt-1"
+                    >
+                      Get pinged when paid games go 100% free on Epic, Steam, GOG & more.
+                    </ThemedText>
+                  </View>
+
                   <View
-                    style={{ backgroundColor: accent.tintBg }}
-                    className="w-11 h-11 rounded-2xl items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: notifPrefs.includeGiveaways ? accent.primary : elevatedBg,
+                      borderColor: notifPrefs.includeGiveaways ? accent.primary : adaptiveBorderColor,
+                      borderWidth: 1,
+                    }}
+                    className="px-3 py-1.5 rounded-full shrink-0"
                   >
-                    <Notification size="20" color={accent.primary} variant="Bold" />
-                  </View>
-                  <View className="flex-1">
-                    <ThemedText className="font-montBlack text-xs tracking-tight">
-                      {t('onboarding.pushTitle', { defaultValue: 'Push Alerts' })}
-                    </ThemedText>
-                    <ThemedText className="text-zinc-500 dark:text-zinc-400 text-[11px] leading-snug font-mont mt-0.5">
-                      {t('onboarding.pushDesc', {
-                        defaultValue: 'Instant heads-up when free games or huge discounts land.',
-                      })}
-                    </ThemedText>
-                  </View>
-                </View>
-
-                <Pressable
-                  onPress={handleRequestPush}
-                  disabled={pushGranted}
-                  style={{
-                    backgroundColor: pushGranted ? 'rgba(34, 197, 94, 0.16)' : accent.primary,
-                  }}
-                  className="px-3.5 py-2 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-80"
-                >
-                  {pushGranted ? (
-                    <>
-                      <TickCircle size="14" color="#22c55e" variant="Bold" />
-                      <Text className="text-emerald-500 font-montBlack text-[10px] uppercase">
-                        {t('onboarding.granted', { defaultValue: 'Ready' })}
-                      </Text>
-                    </>
-                  ) : (
-                    <Text className="text-white font-montBlack text-[10px] uppercase tracking-wider">
-                      {t('onboarding.allow', { defaultValue: 'Allow' })}
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
-
-              {/* 2. Exact Alarms Card */}
-              <View
-                style={[
-                  {
-                    backgroundColor: cardBgColor,
-                    borderColor: alarmGranted ? 'rgba(34, 197, 94, 0.35)' : adaptiveBorderColor,
-                    borderWidth: 1,
-                  },
-                  Platform.select({
-                    ios: {
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 3 },
-                      shadowOpacity: isDark ? 0.22 : 0.06,
-                      shadowRadius: 8,
-                    },
-                    android: { elevation: 2 },
-                  }),
-                ]}
-                className="flex-row items-center justify-between p-4 rounded-3xl"
-              >
-                <View className="flex-row items-center gap-3 flex-1 mr-3">
-                  <View className="w-11 h-11 rounded-2xl bg-sky-500/15 items-center justify-center shrink-0">
-                    <TimerStart size="20" color="#0ea5e9" variant="Bold" />
-                  </View>
-                  <View className="flex-1">
-                    <ThemedText className="font-montBlack text-xs tracking-tight">
-                      {t('onboarding.alarmTitle', { defaultValue: 'Exact Reminders' })}
-                    </ThemedText>
-                    <ThemedText className="text-zinc-500 dark:text-zinc-400 text-[11px] leading-snug font-mont mt-0.5">
-                      {t('onboarding.alarmDesc', {
-                        defaultValue: 'Timely 24h expiration reminders for your saved library.',
-                      })}
-                    </ThemedText>
-                  </View>
-                </View>
-
-                <Pressable
-                  onPress={handleRequestAlarms}
-                  disabled={alarmGranted}
-                  style={{
-                    backgroundColor: alarmGranted ? 'rgba(34, 197, 94, 0.16)' : elevatedBg,
-                    borderColor: alarmGranted ? 'transparent' : adaptiveBorderColor,
-                    borderWidth: alarmGranted ? 0 : 1,
-                  }}
-                  className="px-3.5 py-2 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-80"
-                >
-                  {alarmGranted ? (
-                    <>
-                      <TickCircle size="14" color="#22c55e" variant="Bold" />
-                      <Text className="text-emerald-500 font-montBlack text-[10px] uppercase">
-                        {t('onboarding.granted', { defaultValue: 'Ready' })}
-                      </Text>
-                    </>
-                  ) : (
                     <Text
-                      style={{ color: accentTextColor }}
+                      style={{
+                        color: notifPrefs.includeGiveaways ? '#ffffff' : subtleTextColor,
+                      }}
                       className="font-montBlack text-[10px] uppercase tracking-wider"
                     >
-                      {t('onboarding.setup', { defaultValue: 'Setup' })}
+                      {notifPrefs.includeGiveaways ? 'On' : 'Off'}
                     </Text>
-                  )}
+                  </View>
                 </Pressable>
-              </View>
 
-              {/* 3. Live Accent Picker Card */}
-              <View
-                style={{
-                  backgroundColor: cardBgColor,
-                  borderColor: adaptiveBorderColor,
-                  borderWidth: 1,
-                }}
-                className="p-4 rounded-3xl mt-1"
-              >
-                <View className="flex-row items-center justify-between mb-3">
-                  <View className="flex-row items-center gap-2">
-                    <ColorSwatch size="16" color={accent.primary} variant="Bold" />
-                    <ThemedText className="font-montBlack text-xs tracking-tight">
-                      Pick Your Accent
+                {/* 2. Big Store Discounts Toggle Card + Inline Discount Picker */}
+                <View
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: notifPrefs.includeDeals ? accent.primary : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="p-4 rounded-3xl"
+                >
+                  <Pressable
+                    onPress={() => {
+                      fireHaptic('light');
+                      setNotifPrefs((p) => ({ ...p, includeDeals: !p.includeDeals }));
+                    }}
+                    className="flex-row items-center justify-between gap-3 active:opacity-85"
+                  >
+                    <View className="flex-1">
+                      <ThemedText className="font-montBlack text-sm tracking-tight">
+                        Big store discounts
+                      </ThemedText>
+                      <ThemedText
+                        style={{ color: subtleTextColor }}
+                        className="text-[11px] leading-snug font-mont mt-1"
+                      >
+                        Alerts when games hit steep price drops across PC storefronts.
+                      </ThemedText>
+                    </View>
+
+                    <View
+                      style={{
+                        backgroundColor: notifPrefs.includeDeals ? accent.primary : elevatedBg,
+                        borderColor: notifPrefs.includeDeals ? accent.primary : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full shrink-0"
+                    >
+                      <Text
+                        style={{
+                          color: notifPrefs.includeDeals ? '#ffffff' : subtleTextColor,
+                        }}
+                        className="font-montBlack text-[10px] uppercase tracking-wider"
+                      >
+                        {notifPrefs.includeDeals ? 'On' : 'Off'}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  {notifPrefs.includeDeals && (
+                    <View
+                      style={{ borderTopWidth: 1, borderColor: adaptiveBorderColor }}
+                      className="pt-3 mt-3.5"
+                    >
+                      <ThemedText
+                        style={{ color: subtleTextColor }}
+                        className="text-[11px] font-montBold mb-2"
+                      >
+                        Only notify me for discounts of at least:
+                      </ThemedText>
+                      <View className="flex-row gap-2">
+                        {[50, 70, 80, 90].map((pct) => {
+                          const selected = notifPrefs.minDealDiscount === pct;
+                          return (
+                            <Pressable
+                              key={pct}
+                              onPress={() => {
+                                fireHaptic('light');
+                                setNotifPrefs((p) => ({ ...p, minDealDiscount: pct }));
+                              }}
+                              style={{
+                                backgroundColor: selected ? '#22c55e' : elevatedBg,
+                                borderColor: selected ? '#22c55e' : adaptiveBorderColor,
+                                borderWidth: 1,
+                              }}
+                              className="flex-1 py-2 rounded-xl items-center active:opacity-75"
+                            >
+                              <Text
+                                style={{
+                                  color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                                }}
+                                className="text-[11px] font-montBlack"
+                              >
+                                {pct}%+
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+                </View>
+
+                {/* 3. Where Do You Play? (Store Filter Card) */}
+                {hasAnyAlertEnabled ? (
+                  <View
+                    style={{
+                      backgroundColor: cardBgColor,
+                      borderColor: adaptiveBorderColor,
+                      borderWidth: 1,
+                    }}
+                    className="p-4 rounded-3xl"
+                  >
+                    <View className="flex-row items-center justify-between gap-2 mb-1">
+                      <ThemedText className="font-montBlack text-sm tracking-tight">
+                        Where do you play?
+                      </ThemedText>
+                      <ThemedText
+                        style={{ color: accentTextColor }}
+                        className="text-[10px] font-montBold"
+                      >
+                        {hasCustomStores ? `${combinedSelectedStores.length} selected` : 'All stores'}
+                      </ThemedText>
+                    </View>
+
+                    <ThemedText
+                      style={{ color: subtleTextColor }}
+                      className="text-[11px] leading-snug font-mont"
+                    >
+                      {hasCustomStores
+                        ? 'We will only send alerts for the stores and platforms below.'
+                        : 'Watching everywhere by default so you never miss a drop. Want only Steam, Epic, or PlayStation?'}
+                    </ThemedText>
+
+                    {hasCustomStores && (
+                      <View className="flex-row flex-wrap gap-1.5 mt-3">
+                        {combinedSelectedStores.slice(0, 6).map((label) => (
+                          <View
+                            key={label}
+                            style={{
+                              backgroundColor: elevatedBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="px-2.5 py-1 rounded-full"
+                          >
+                            <ThemedText className="text-[10px] font-montBold">{label}</ThemedText>
+                          </View>
+                        ))}
+                        {combinedSelectedStores.length > 6 && (
+                          <View
+                            style={{ backgroundColor: accent.tintBg }}
+                            className="px-2.5 py-1 rounded-full"
+                          >
+                            <ThemedText
+                              style={{ color: accentTextColor }}
+                              className="text-[10px] font-montBold"
+                            >
+                              +{combinedSelectedStores.length - 6} more
+                            </ThemedText>
+                          </View>
+                        )}
+                      </View>
+                    )}
+
+                    <Pressable
+                      onPress={() => {
+                        fireHaptic('light');
+                        setNotifModalVisible(true);
+                      }}
+                      style={{
+                        backgroundColor: elevatedBg,
+                        borderColor: accent.primary,
+                        borderWidth: 1,
+                      }}
+                      className="w-full py-2.5 rounded-2xl items-center justify-center mt-3.5 active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{ color: accentTextColor }}
+                        className="font-montBlack text-xs tracking-wide"
+                      >
+                        {hasCustomStores ? 'Edit My Stores' : 'Pick Specific Stores (Optional)'}
+                      </ThemedText>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View
+                    style={{
+                      backgroundColor: cardBgColor,
+                      borderColor: adaptiveBorderColor,
+                      borderWidth: 1,
+                    }}
+                    className="p-4 rounded-3xl"
+                  >
+                    <ThemedText className="font-montBold text-xs">
+                      Alerts paused
+                    </ThemedText>
+                    <ThemedText
+                      style={{ color: subtleTextColor }}
+                      className="text-[11px] leading-snug font-mont mt-1"
+                    >
+                      No problem—Frapp will stay quiet. You can still browse all giveaways and deals in the app anytime.
                     </ThemedText>
                   </View>
-                  <ThemedText
-                    style={{ color: accentTextColor }}
-                    className="text-[10px] font-montBold uppercase tracking-wider"
-                  >
-                    {accent.label}
-                  </ThemedText>
-                </View>
-
-                <View className="flex-row items-center justify-between gap-2">
-                  {ACCENT_OPTIONS.map((option) => {
-                    const isSelected = option.id === accentColor;
-                    return (
-                      <Pressable
-                        key={option.id}
-                        onPress={() => handleSelectAccent(option.id)}
-                        style={{
-                          backgroundColor: isSelected ? option.tintBg : elevatedBg,
-                          borderColor: isSelected ? option.primary : adaptiveBorderColor,
-                          borderWidth: isSelected ? 1.5 : 1,
-                        }}
-                        className="flex-1 py-2.5 rounded-2xl items-center justify-center active:opacity-75"
-                      >
-                        <View
-                          style={{
-                            backgroundColor: option.primary,
-                            borderWidth: isSelected ? 2 : 0,
-                            borderColor: '#ffffff',
-                          }}
-                          className="w-5 h-5 rounded-full"
-                        />
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                )}
               </View>
             </View>
-
-            <View className="h-2" />
           </ScrollView>
         )}
 
-        {/* ================= STEP 3: PRIVACY & TERMS ================= */}
+        {/* ================= STEP 3: PERMISSIONS & APPEARANCE ================= */}
         {currentStep === 3 && (
-          <View className="flex-1 justify-between py-3 max-w-md w-full self-center">
-            <View className="items-center">
-              <View
-                style={{
-                  backgroundColor: accent.tintBg,
-                  borderColor: accent.primary,
-                  borderWidth: 1,
-                }}
-                className="w-14 h-14 rounded-2xl items-center justify-center mb-3"
-              >
-                <SecuritySafe size="28" color={accent.primary} variant="Bold" />
-              </View>
-
-              <ThemedText className="text-2xl font-montBlack tracking-tight text-center">
-                {t('onboarding.legalTitle', { defaultValue: 'Privacy & Disclosures' })}
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'center',
+              paddingVertical: 12,
+            }}
+          >
+            <View className="w-full max-w-md self-center">
+              <ThemedText className="text-2xl font-montBlack tracking-tight mb-2">
+                {t('onboarding.permissionsTitle', { defaultValue: 'Alerts & appearance' })}
               </ThemedText>
 
-              <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs text-center px-3 mt-1 leading-relaxed font-mont">
-                {t('onboarding.legalSubtitle', {
-                  defaultValue: 'Local-first by design. Review our quick disclosures to jump in.',
+              <ThemedText
+                style={{ color: subtleTextColor }}
+                className="text-xs leading-relaxed font-mont mb-6"
+              >
+                {t('onboarding.permissionsSubtitle', {
+                  defaultValue:
+                    'Turn on notifications so Frapp can reach you before free games expire. Everything here is optional.',
                 })}
               </ThemedText>
 
-              <View className="flex-row items-center justify-center flex-wrap gap-1.5 mt-3">
-                {['No Accounts', 'Zero Trackers', '100% On-Device'].map((badge) => (
-                  <View
-                    key={badge}
-                    style={{
-                      backgroundColor: 'rgba(34, 197, 94, 0.12)',
-                      borderColor: 'rgba(34, 197, 94, 0.25)',
-                      borderWidth: 1,
-                    }}
-                    className="px-2.5 py-1 rounded-full flex-row items-center gap-1"
-                  >
-                    <TickCircle size="11" color="#22c55e" variant="Bold" />
-                    <Text className="text-[10px] font-montBold text-emerald-500">
-                      {badge}
-                    </Text>
+              <View className="gap-3">
+                {/* 1. Push Notifications Row */}
+                <View
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: pushGranted ? 'rgba(34, 197, 94, 0.35)' : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center justify-between p-4 rounded-3xl"
+                >
+                  <View className="flex-1 mr-3">
+                    <ThemedText className="font-montBlack text-xs tracking-tight">
+                      {t('onboarding.pushTitle', { defaultValue: 'Push notifications' })}
+                    </ThemedText>
+                    <ThemedText
+                      style={{ color: subtleTextColor }}
+                      className="text-[11px] leading-snug font-mont mt-1"
+                    >
+                      {t('onboarding.pushDesc', {
+                        defaultValue: 'Heads-up when free games or major discounts drop.',
+                      })}
+                    </ThemedText>
                   </View>
-                ))}
+
+                  <Pressable
+                    onPress={handleRequestPush}
+                    disabled={pushGranted}
+                    style={{
+                      backgroundColor: pushGranted ? 'rgba(34, 197, 94, 0.14)' : accent.primary,
+                    }}
+                    className="px-3.5 py-2 rounded-full shrink-0 active:opacity-80"
+                  >
+                    <Text
+                      style={{ color: pushGranted ? '#22c55e' : '#ffffff' }}
+                      className="font-montBlack text-[10px] uppercase tracking-wider"
+                    >
+                      {pushGranted
+                        ? t('onboarding.granted', { defaultValue: 'Enabled' })
+                        : t('onboarding.allow', { defaultValue: 'Allow' })}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {/* 2. Exact Reminders Row */}
+                <View
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: alarmGranted ? 'rgba(34, 197, 94, 0.35)' : adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center justify-between p-4 rounded-3xl"
+                >
+                  <View className="flex-1 mr-3">
+                    <ThemedText className="font-montBlack text-xs tracking-tight">
+                      {t('onboarding.alarmTitle', { defaultValue: 'Exact reminders' })}
+                    </ThemedText>
+                    <ThemedText
+                      style={{ color: subtleTextColor }}
+                      className="text-[11px] leading-snug font-mont mt-1"
+                    >
+                      {t('onboarding.alarmDesc', {
+                        defaultValue: '24-hour expiration reminders for games in your saved list.',
+                      })}
+                    </ThemedText>
+                  </View>
+
+                  <Pressable
+                    onPress={handleRequestAlarms}
+                    disabled={alarmGranted}
+                    style={{
+                      backgroundColor: alarmGranted ? 'rgba(34, 197, 94, 0.14)' : elevatedBg,
+                      borderColor: alarmGranted ? 'transparent' : adaptiveBorderColor,
+                      borderWidth: alarmGranted ? 0 : 1,
+                    }}
+                    className="px-3.5 py-2 rounded-full shrink-0 active:opacity-80"
+                  >
+                    <Text
+                      style={{ color: alarmGranted ? '#22c55e' : accentTextColor }}
+                      className="font-montBlack text-[10px] uppercase tracking-wider"
+                    >
+                      {alarmGranted
+                        ? t('onboarding.granted', { defaultValue: 'Enabled' })
+                        : t('onboarding.setup', { defaultValue: 'Set up' })}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {/* 3. Accent Picker */}
+                <View
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: adaptiveBorderColor,
+                    borderWidth: 1,
+                  }}
+                  className="p-4 rounded-3xl"
+                >
+                  <View className="flex-row items-center justify-between mb-3">
+                    <ThemedText className="font-montBlack text-xs tracking-tight">
+                      Accent color
+                    </ThemedText>
+                    <ThemedText
+                      style={{ color: accentTextColor }}
+                      className="text-[10px] font-montBold uppercase tracking-wider"
+                    >
+                      {accent.label}
+                    </ThemedText>
+                  </View>
+
+                  <View className="flex-row items-center justify-between gap-2">
+                    {ACCENT_OPTIONS.map((option) => {
+                      const isSelected = option.id === accentColor;
+                      return (
+                        <Pressable
+                          key={option.id}
+                          onPress={() => handleSelectAccent(option.id)}
+                          style={{
+                            backgroundColor: isSelected ? option.tintBg : elevatedBg,
+                            borderColor: isSelected ? option.primary : adaptiveBorderColor,
+                            borderWidth: isSelected ? 1.5 : 1,
+                          }}
+                          className="flex-1 py-2.5 rounded-2xl items-center justify-center active:opacity-75"
+                        >
+                          <View
+                            style={{
+                              backgroundColor: option.primary,
+                              borderWidth: isSelected ? 2 : 0,
+                              borderColor: '#ffffff',
+                            }}
+                            className="w-5 h-5 rounded-full"
+                          />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
               </View>
+            </View>
+          </ScrollView>
+        )}
+
+        {/* ================= STEP 4: PRIVACY & TERMS ================= */}
+        {currentStep === 4 && (
+          <View className="flex-1 justify-between py-2 max-w-md w-full self-center">
+            <View>
+              <ThemedText className="text-2xl font-montBlack tracking-tight mb-1.5">
+                {t('onboarding.legalTitle', { defaultValue: 'Before you jump in' })}
+              </ThemedText>
+
+              <ThemedText
+                style={{ color: subtleTextColor }}
+                className="text-xs leading-relaxed font-mont"
+              >
+                {t('onboarding.legalSubtitle', {
+                  defaultValue: 'Frapp stays on your device—no accounts, no trackers, no ad networks.',
+                })}
+              </ThemedText>
             </View>
 
             <View
@@ -743,20 +946,20 @@ export default function OnboardingScreen() {
               className="flex-1 my-4 rounded-3xl p-4"
             >
               <ScrollView showsVerticalScrollIndicator={true} className="pr-1">
-                <View className="flex-row items-center gap-2 mb-1.5">
-                  <Eye size="14" color={accent.soft} variant="Bold" />
-                  <ThemedText
-                    style={{ color: accentTextColor }}
-                    className="text-[11px] font-montBlack uppercase tracking-wider"
-                  >
-                    {t('onboarding.privacyHeader', { defaultValue: 'Privacy Core Framework' })}
-                  </ThemedText>
-                </View>
+                <ThemedText
+                  style={{ color: accentTextColor }}
+                  className="text-[11px] font-montBlack uppercase tracking-wider mb-1.5"
+                >
+                  {t('onboarding.privacyHeader', { defaultValue: 'Privacy' })}
+                </ThemedText>
 
-                <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-relaxed mb-4 font-mont">
+                <ThemedText
+                  style={{ color: subtleTextColor }}
+                  className="text-xs leading-relaxed mb-4 font-mont"
+                >
                   {t('onboarding.privacyBody', {
                     defaultValue:
-                      'Frapp operates entirely as an open-source, local-first aggregator. We do not maintain centralized accounts, harvest personal data, or trace user telemetry. Your library, filters, and preferences stay securely on your device.',
+                      'Frapp is an open-source, local-first aggregator. We do not run user accounts, collect personal data, or record telemetry. Your saved games, filters, and alert preferences stay on your phone.',
                   })}
                 </ThemedText>
 
@@ -764,22 +967,22 @@ export default function OnboardingScreen() {
                   style={{ borderTopWidth: 1, borderColor: adaptiveBorderColor }}
                   className="pt-3.5"
                 >
-                  <View className="flex-row items-center gap-2 mb-1.5">
-                    <SecuritySafe size="14" color={accent.soft} variant="Bold" />
-                    <ThemedText
-                      style={{ color: accentTextColor }}
-                      className="text-[11px] font-montBlack uppercase tracking-wider"
-                    >
-                      {t('report.attributionCard.title', {
-                        defaultValue: 'Third-Party API Disclosures',
-                      })}
-                    </ThemedText>
-                  </View>
+                  <ThemedText
+                    style={{ color: accentTextColor }}
+                    className="text-[11px] font-montBlack uppercase tracking-wider mb-1.5"
+                  >
+                    {t('report.attributionCard.title', {
+                      defaultValue: 'Third-party data',
+                    })}
+                  </ThemedText>
 
-                  <ThemedText className="text-zinc-500 dark:text-zinc-400 text-xs leading-relaxed font-mont">
+                  <ThemedText
+                    style={{ color: subtleTextColor }}
+                    className="text-xs leading-relaxed font-mont"
+                  >
                     {t('report.attributionCard.description', {
                       defaultValue:
-                        'All listings are fetched directly from the public GamerPower and CheapShark APIs. Frapp does not alter pricing or manage external store availability.',
+                        'Listings are fetched directly from the public GamerPower and CheapShark APIs. Frapp does not modify store prices or control external availability.',
                     })}
                   </ThemedText>
                 </View>
@@ -794,23 +997,22 @@ export default function OnboardingScreen() {
               style={{
                 backgroundColor: agreed ? accent.tintBg : cardBgColor,
                 borderColor: agreed ? accent.primary : adaptiveBorderColor,
-                borderWidth: 1.2,
+                borderWidth: 1,
               }}
               className="flex-row items-center gap-3 p-3.5 rounded-2xl mb-3 active:opacity-85"
             >
-              <View className="w-6 h-6 items-center justify-center shrink-0">
-                {agreed ? (
-                  <TickCircle size="24" color={accent.primary} variant="Bold" />
-                ) : (
-                  <View
-                    style={{
-                      borderColor: isDark
-                        ? 'rgba(255,255,255,0.28)'
-                        : 'rgba(0,0,0,0.25)',
-                    }}
-                    className="w-5 h-5 rounded-md border-2 bg-transparent"
-                  />
-                )}
+              <View
+                style={{
+                  backgroundColor: agreed ? accent.primary : 'transparent',
+                  borderColor: agreed
+                    ? accent.primary
+                    : isDark
+                      ? 'rgba(255,255,255,0.28)'
+                      : 'rgba(0,0,0,0.25)',
+                }}
+                className="w-5 h-5 rounded-md border-2 items-center justify-center shrink-0"
+              >
+                {agreed && <View className="w-2 h-2 rounded-sm bg-white" />}
               </View>
 
               <ThemedText className="font-montBold text-xs leading-snug flex-1">
@@ -844,7 +1046,7 @@ export default function OnboardingScreen() {
                   ios: {
                     shadowColor: accent.primary,
                     shadowOffset: { width: 0, height: 6 },
-                    shadowOpacity: 0.3,
+                    shadowOpacity: 0.28,
                     shadowRadius: 12,
                   },
                   android: { elevation: 4 },
@@ -865,8 +1067,10 @@ export default function OnboardingScreen() {
               {currentStep === 1
                 ? t('onboarding.btnStep1', { defaultValue: 'Continue' })
                 : currentStep === 2
-                  ? t('onboarding.btnStep2', { defaultValue: 'Continue to Privacy' })
-                  : t('onboarding.btnStep3', { defaultValue: 'Start Exploring' })}
+                  ? 'Continue'
+                  : currentStep === 3
+                    ? t('onboarding.btnStep2', { defaultValue: 'Continue' })
+                    : t('onboarding.btnStep3', { defaultValue: 'Start Exploring' })}
             </Text>
 
             <ArrowRight2
@@ -884,9 +1088,213 @@ export default function OnboardingScreen() {
         </Animated.View>
 
         <ThemedText className="text-zinc-400 dark:text-zinc-600 text-[11px] text-center font-mont tracking-widest mt-4">
-          {t('onboarding.versionLabel', { defaultValue: 'Frapp • v1.1.7' })}
+          {t('onboarding.versionLabel', { defaultValue: 'Frapp • v1.1.8' })}
         </ThemedText>
       </View>
+
+      {/* --- STORE PICKER MODAL (PLAIN-LANGUAGE VERSION OF SETTINGS MODAL) --- */}
+      <Modal
+        visible={notifModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNotifModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setNotifModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+              maxHeight: '82%',
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                Where do you play?
+              </ThemedText>
+              <Pressable
+                onPress={() => setNotifModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText
+              style={{ color: subtleTextColor }}
+              className="font-mont text-[11px] leading-snug mb-4"
+            >
+              Tap the launchers or consoles you use. Leave on “All” if you want alerts from everywhere.
+            </ThemedText>
+
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+              {/* Free Games Platforms */}
+              {notifPrefs.includeGiveaways && (
+                <View className="mb-5">
+                  <ThemedText className="text-xs font-montBlack tracking-tight">
+                    Free games (PC, Console & Mobile)
+                  </ThemedText>
+                  <ThemedText
+                    style={{ color: subtleTextColor }}
+                    className="text-[11px] font-mont mt-0.5 mb-2.5"
+                  >
+                    Choose where you claim keep-forever giveaways.
+                  </ThemedText>
+
+                  <View className="flex-row flex-wrap gap-1.5">
+                    <Pressable
+                      onPress={() => {
+                        fireHaptic('light');
+                        setNotifPrefs((p) => ({ ...p, giveawayPlatforms: [] }));
+                      }}
+                      style={{
+                        backgroundColor:
+                          notifPrefs.giveawayPlatforms.length === 0
+                            ? accent.primary
+                            : cardBgColor,
+                        borderColor:
+                          notifPrefs.giveawayPlatforms.length === 0
+                            ? accent.primary
+                            : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color:
+                            notifPrefs.giveawayPlatforms.length === 0
+                              ? '#ffffff'
+                              : isDark
+                                ? '#d4d4d8'
+                                : '#3f3f46',
+                        }}
+                        className="text-[11px] font-montBold"
+                      >
+                        All
+                      </ThemedText>
+                    </Pressable>
+
+                    {GIVEAWAY_PLATFORM_OPTIONS.map((opt) => {
+                      const selected = notifPrefs.giveawayPlatforms.includes(opt.id);
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => toggleNotifGiveawayPlatform(opt.id)}
+                          style={{
+                            backgroundColor: selected ? accent.primary : cardBgColor,
+                            borderColor: selected ? accent.primary : adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="px-3 py-1.5 rounded-full active:opacity-75"
+                        >
+                          <ThemedText
+                            style={{
+                              color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                            }}
+                            className="text-[11px] font-montBold"
+                          >
+                            {opt.label}
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* Store Discounts */}
+              {notifPrefs.includeDeals && (
+                <View className="mb-4">
+                  <ThemedText className="text-xs font-montBlack tracking-tight">
+                    Store sales (PC shops)
+                  </ThemedText>
+                  <ThemedText
+                    style={{ color: subtleTextColor }}
+                    className="text-[11px] font-mont mt-0.5 mb-2.5"
+                  >
+                    Choose which stores to watch for {notifPrefs.minDealDiscount}%+ discounts.
+                  </ThemedText>
+
+                  <View className="flex-row flex-wrap gap-1.5">
+                    <Pressable
+                      onPress={() => {
+                        fireHaptic('light');
+                        setNotifPrefs((p) => ({ ...p, dealStoreIds: [] }));
+                      }}
+                      style={{
+                        backgroundColor:
+                          notifPrefs.dealStoreIds.length === 0 ? accent.primary : cardBgColor,
+                        borderColor:
+                          notifPrefs.dealStoreIds.length === 0
+                            ? accent.primary
+                            : adaptiveBorderColor,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1.5 rounded-full active:opacity-75"
+                    >
+                      <ThemedText
+                        style={{
+                          color:
+                            notifPrefs.dealStoreIds.length === 0
+                              ? '#ffffff'
+                              : isDark
+                                ? '#d4d4d8'
+                                : '#3f3f46',
+                        }}
+                        className="text-[11px] font-montBold"
+                      >
+                        All
+                      </ThemedText>
+                    </Pressable>
+
+                    {DEALS_STORE_OPTIONS.filter((s) => s.id !== 'all').map((store) => {
+                      const selected = notifPrefs.dealStoreIds.includes(store.id);
+                      return (
+                        <Pressable
+                          key={store.id}
+                          onPress={() => toggleNotifDealStore(store.id)}
+                          style={{
+                            backgroundColor: selected ? accent.primary : cardBgColor,
+                            borderColor: selected ? accent.primary : adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="px-3 py-1.5 rounded-full active:opacity-75"
+                        >
+                          <ThemedText
+                            style={{
+                              color: selected ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                            }}
+                            className="text-[11px] font-montBold"
+                          >
+                            {store.label}
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            <Pressable
+              onPress={handleSaveNotifPrefs}
+              style={{ backgroundColor: accent.primary }}
+              className="w-full py-3.5 rounded-2xl items-center justify-center mt-2 active:opacity-85"
+            >
+              <Text className="text-white font-montBlack text-xs tracking-wide">
+                Save Store Choices
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

@@ -8,6 +8,7 @@ import {
   TextInput,
   useWindowDimensions,
 } from 'react-native';
+import { useCurrency } from '@/hooks/useCurrency';
 import { Image } from 'expo-image';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
 import Sun1 from 'iconsax-react-nativejs/dist/cjs/Sun1';
@@ -19,7 +20,6 @@ import SearchNormal from 'iconsax-react-nativejs/dist/cjs/SearchNormal';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 import ArrowRight2 from 'iconsax-react-nativejs/dist/cjs/ArrowRight2';
-import TrendDown from 'iconsax-react-nativejs/dist/cjs/TrendDown';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import i18nInstanceSource from '@/components/i18n';
@@ -46,6 +46,7 @@ import { FreeGiveaway } from '@/types';
 const LAYOUT_STORAGE_KEY = '@deals_layout_variant';
 const DEALS_CACHE_KEY = '@frapp_cache_deals';
 const STEAM_ICON_URI = 'https://www.cheapshark.com/img/stores/icons/0.png';
+const DEALS_SUMMARY_COLLAPSED_KEY = '@frapp_deals_summary_collapsed';
 
 const LAYOUT_ORDER: DealCardVariant[] = ['poster', 'normal', 'compact', 'minimal'];
 const LAYOUT_LABELS: Record<DealCardVariant, string> = {
@@ -173,7 +174,6 @@ function WorthSummarySkeleton({
   isDark,
   cardBgColor,
   adaptiveBorderColor,
-  accentTint,
 }: {
   isDark: boolean;
   cardBgColor: string;
@@ -182,7 +182,6 @@ function WorthSummarySkeleton({
 }) {
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
   const greenShimmer = isDark ? 'rgba(34, 197, 94, 0.25)' : 'rgba(34, 197, 94, 0.2)';
-  const dividerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
 
   return (
     <View
@@ -191,24 +190,23 @@ function WorthSummarySkeleton({
         borderWidth: 1,
         borderColor: adaptiveBorderColor,
       }}
-      className="rounded-2xl px-3.5 py-3 mb-4 opacity-80"
+      className="rounded-3xl p-3.5 mb-4 opacity-80"
     >
-      <View className="flex-row items-center justify-between gap-2">
-        <View className="flex-row items-center flex-1">
-          <View className="pr-3">
-            <View className="w-10 h-4 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
-            <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-          </View>
-
-          <View style={{ width: 1, height: 26, backgroundColor: dividerBg }} />
-
-          <View className="pl-3">
-            <View className="w-14 h-4 rounded mb-1.5" style={{ backgroundColor: greenShimmer }} />
-            <View className="w-16 h-2 rounded" style={{ backgroundColor: shimmerBg }} />
-          </View>
+      <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center gap-2">
+          <View className="w-2 h-2 rounded-full" style={{ backgroundColor: greenShimmer }} />
+          <View className="w-14 h-3.5 rounded" style={{ backgroundColor: shimmerBg }} />
         </View>
+        <View className="flex-row items-center gap-2">
+          <View className="w-24 h-4 rounded" style={{ backgroundColor: greenShimmer }} />
+          <View className="w-6 h-6 rounded-full" style={{ backgroundColor: shimmerBg }} />
+        </View>
+      </View>
 
-        <View className="w-24 h-7 rounded-full" style={{ backgroundColor: accentTint }} />
+      <View className="flex-row gap-2 mt-3">
+        {[1, 2, 3, 4].map((n) => (
+          <View key={n} className="w-20 h-7 rounded-full" style={{ backgroundColor: shimmerBg }} />
+        ))}
       </View>
     </View>
   );
@@ -228,10 +226,9 @@ function CarouselSkeleton({
   accentTint: string;
 }) {
   const { width: windowWidth } = useWindowDimensions();
-  const cardWidth = Math.max(220, windowWidth - 32 - 26);
+  const cardWidth = Math.max(220, windowWidth - 32 - 18);
 
   const shimmerBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-  const borderLine = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
 
   return (
     <View className="mb-6 -mx-4 opacity-80 overflow-hidden">
@@ -239,39 +236,24 @@ function CarouselSkeleton({
         <View
           style={{
             width: cardWidth,
+            height: 208,
             marginRight: 12,
             borderWidth: 1,
             borderColor: adaptiveBorderColor,
             backgroundColor: cardBgColor,
           }}
-          className="rounded-3xl overflow-hidden shrink-0"
+          className="rounded-3xl overflow-hidden shrink-0 justify-between p-3.5"
         >
-          <View
-            style={{ height: 168, backgroundColor: shimmerBg }}
-            className="w-full justify-between p-3"
-          >
-            <View className="flex-row justify-between items-center w-full">
-              <View className="w-24 h-5 rounded-full" style={{ backgroundColor: accentTint }} />
-              <View
-                className="w-20 h-5 rounded-full"
-                style={{
-                  backgroundColor: isDark ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.14)',
-                }}
-              />
-            </View>
+          <View className="flex-row justify-between items-center w-full">
+            <View className="w-24 h-6 rounded-full" style={{ backgroundColor: accentTint }} />
+            <View className="w-20 h-6 rounded-full" style={{ backgroundColor: shimmerBg }} />
           </View>
 
-          <View className="p-4">
+          <View>
             <View className="w-3/4 h-4 rounded-md mb-2" style={{ backgroundColor: shimmerBg }} />
-            <View className="w-full h-3 rounded mb-1.5" style={{ backgroundColor: shimmerBg }} />
-            <View className="w-4/5 h-3 rounded mb-2" style={{ backgroundColor: shimmerBg }} />
-
-            <View
-              style={{ borderTopWidth: 1, borderColor: borderLine }}
-              className="flex-row items-center justify-between pt-3 mt-1"
-            >
-              <View className="w-20 h-4 rounded" style={{ backgroundColor: accentTint }} />
-              <View className="w-16 h-5 rounded-full" style={{ backgroundColor: shimmerBg }} />
+            <View className="flex-row items-center justify-between">
+              <View className="w-20 h-4 rounded" style={{ backgroundColor: 'rgba(34, 197, 94, 0.2)' }} />
+              <View className="w-20 h-8 rounded-full" style={{ backgroundColor: accentTint }} />
             </View>
           </View>
         </View>
@@ -279,14 +261,13 @@ function CarouselSkeleton({
         <View
           style={{
             width: 40,
+            height: 208,
             borderWidth: 1,
             borderColor: adaptiveBorderColor,
             backgroundColor: cardBgColor,
           }}
           className="rounded-3xl overflow-hidden shrink-0 opacity-60"
-        >
-          <View style={{ height: 168, backgroundColor: shimmerBg }} />
-        </View>
+        />
       </View>
 
       <View className="flex-row items-center justify-center mt-2.5">
@@ -495,6 +476,8 @@ export default function FreeScreen() {
 
   const { t } = useTranslation(undefined, { i18n: i18nInstanceSource });
   const { prefs: feedPrefs, loaded: prefsLoaded } = useFeedPrefs();
+  const { formatSecondary } = useCurrency();
+  const [summaryCollapsed, setSummaryCollapsed] = useState(true);
 
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -537,16 +520,20 @@ export default function FreeScreen() {
     setDefaultsApplied(true);
   }, [prefsLoaded, feedPrefs.defaultDealsStore]);
 
-  // Load saved layout & recent searches on mount
+  // Load saved layout, summary state & recent searches on mount
   useEffect(() => {
     const loadSavedPrefs = async () => {
       try {
-        const [savedLayout, recent] = await Promise.all([
+        const [savedLayout, recent, savedCollapsed] = await Promise.all([
           AsyncStorage.getItem(LAYOUT_STORAGE_KEY),
           loadRecentSearches('deals'),
+          AsyncStorage.getItem(DEALS_SUMMARY_COLLAPSED_KEY),
         ]);
         if (savedLayout && LAYOUT_ORDER.includes(savedLayout as DealCardVariant)) {
           setLayoutVariant(savedLayout as DealCardVariant);
+        }
+        if (savedCollapsed !== null) {
+          setSummaryCollapsed(savedCollapsed === 'true');
         }
         setRecentSearches(recent);
       } catch (error) {
@@ -564,21 +551,72 @@ export default function FreeScreen() {
     };
   }, []);
 
+  const handleToggleSummary = useCallback(() => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSummaryCollapsed((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem(DEALS_SUMMARY_COLLAPSED_KEY, String(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
   const summaryStats = useMemo(() => {
     let maxDiscount = 0;
     let totalDiscount = 0;
     let discountCount = 0;
-    let deepDiscounts = 0;
+    let megaDeals = 0; // 75%+
+    let solidDeals = 0; // 50-74%
+    let standardDeals = 0; // <50%
+    let totalSavedUsd = 0;
+
+    let bestDeal: { title: string; discount: number; salePrice: string } | null = null;
+    const storeCounts: Record<string, number> = {};
 
     giveaways.forEach((deal) => {
       const pct = Math.round(parseFloat(deal.savings || '0'));
+      const normal = parseFloat(deal.normalPrice || '0');
+      const sale = parseFloat(deal.salePrice || '0');
+
+      if (Number.isFinite(normal) && Number.isFinite(sale) && normal > sale) {
+        totalSavedUsd += normal - sale;
+      }
+
       if (Number.isFinite(pct) && pct > 0) {
         if (pct > maxDiscount) maxDiscount = pct;
         totalDiscount += pct;
         discountCount += 1;
-        if (pct >= 75) deepDiscounts += 1;
+
+        if (pct >= 75) megaDeals += 1;
+        else if (pct >= 50) solidDeals += 1;
+        else standardDeals += 1;
+
+        if (!bestDeal || pct > bestDeal.discount) {
+          bestDeal = {
+            title: deal.title,
+            discount: pct,
+            salePrice: sale === 0 ? 'FREE' : `$${sale.toFixed(2)}`,
+          };
+        }
+      } else {
+        standardDeals += 1;
+      }
+
+      const sid = String(deal.storeID || deal.platform || '');
+      if (sid) {
+        storeCounts[sid] = (storeCounts[sid] || 0) + 1;
       }
     });
+
+    const topStores = PLATFORMS.filter((p) => p.id !== 'all')
+      .map((p) => ({
+        id: p.id,
+        label: p.label.replace(' Games Store', '').replace(' Store', ''),
+        iconUri: p.iconUri,
+        count: storeCounts[p.id] || 0,
+      }))
+      .filter((s) => s.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
 
     const avgDiscount = discountCount > 0 ? Math.round(totalDiscount / discountCount) : 0;
 
@@ -586,9 +624,16 @@ export default function FreeScreen() {
       totalDeals: giveaways.length,
       maxDiscount,
       avgDiscount,
-      deepDiscounts,
+      megaDeals,
+      solidDeals,
+      standardDeals,
+      totalSavedUsd,
+      topStores,
+      bestDeal,
     };
   }, [giveaways]);
+
+  const localTotalSaved = formatSecondary(summaryStats.totalSavedUsd);
 
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
@@ -1101,7 +1146,7 @@ export default function FreeScreen() {
           />
         )}
 
-        {/* --- REFINED METRIC STRIP + SWIPEABLE CAROUSEL (OR SKELETONS) --- */}
+        {/* --- COLLAPSIBLE SUMMARY + SWIPEABLE CAROUSEL (OR SKELETONS) --- */}
         {isLoading ? (
           isDefaultView && (
             <View className="w-full">
@@ -1125,137 +1170,308 @@ export default function FreeScreen() {
           giveaways.length > 0 &&
           isDefaultView && (
             <>
-              <View
-                style={[
-                  {
-                    backgroundColor: cardBgColor,
-                    borderWidth: 1,
-                    borderColor: adaptiveBorderColor,
-                  },
-                  Platform.select({
-                    ios: {
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 2 },
-                      shadowOpacity: isDark ? 0.22 : 0.06,
-                      shadowRadius: 8,
-                    },
-                    android: { elevation: 2 },
-                  }),
-                ]}
-                className="rounded-2xl px-3.5 py-3 mb-4"
-              >
-                {/* Primary KPI Row */}
-                <View className="flex-row items-center justify-between gap-2">
-                  <View className="flex-row items-center flex-1">
-                    {/* Live Deals Count */}
-                    <View className="pr-3">
-                      <View className="flex-row items-center gap-1.5">
-                        <View className="w-3.5 h-3.5 rounded-full bg-emerald-500/20 items-center justify-center">
-                          <View className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        </View>
-                        <ThemedText className="text-base font-montBlack leading-none tracking-tight">
-                          {summaryStats.totalDeals}
-                        </ThemedText>
-                      </View>
-                      <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1">
-                        Live Deals
-                      </ThemedText>
-                    </View>
+              {(() => {
+                const totalLoaded = Math.max(1, summaryStats.totalDeals);
+                const megaPct = Math.round((summaryStats.megaDeals / totalLoaded) * 100);
+                const solidPct = Math.round((summaryStats.solidDeals / totalLoaded) * 100);
+                const standardPct = Math.max(0, 100 - megaPct - solidPct);
+                const subCardBg = isDark
+                  ? amoledEnabled
+                    ? '#18181d'
+                    : '#22222a'
+                  : '#ffffff';
+                const hairlineColor = isDark
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(0, 0, 0, 0.07)';
 
-                    <View
-                      style={{
-                        width: 1,
-                        height: 26,
-                        backgroundColor: isDark
-                          ? 'rgba(255, 255, 255, 0.09)'
-                          : 'rgba(0, 0, 0, 0.08)',
-                      }}
-                    />
-
-                    {/* Top Discount / Avg Off */}
-                    <View className="pl-3 flex-shrink">
-                      <ThemedText
-                        style={{ color: '#22c55e' }}
-                        numberOfLines={1}
-                        className="text-base font-montBlack leading-none tracking-tight"
-                      >
-                        Up to {summaryStats.maxDiscount}%
-                      </ThemedText>
-                      <ThemedText
-                        numberOfLines={1}
-                        className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mt-1"
-                      >
-                        {summaryStats.avgDiscount > 0
-                          ? `Avg ${summaryStats.avgDiscount}% Off`
-                          : 'Store Discounts'}
-                      </ThemedText>
-                    </View>
-                  </View>
-
-                  {/* Interactive AAA Quick-Filter Pill */}
-                  <Pressable
-                    onPress={() => {
-                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                      setCurrentPage(1);
-                      setIsAAA(true);
-                      setShowFilterBar(true);
-                    }}
-                    style={{
-                      backgroundColor: accent.tintBg,
-                      borderColor: isDark
-                        ? 'rgba(255, 255, 255, 0.08)'
-                        : 'rgba(0, 0, 0, 0.06)',
-                      borderWidth: 1,
-                    }}
-                    className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1 shrink-0 active:opacity-70"
-                  >
-                    <Flash
-                      size="11"
-                      color={isDark ? accent.iconDark : accent.iconLight}
-                      variant="Bold"
-                    />
-                    <ThemedText
-                      style={{ color: isDark ? accent.iconDark : accent.iconLight }}
-                      className="text-[10px] font-montBlack tracking-tight"
-                    >
-                      {t('deals.filters.aaa', 'AAA Deals')}
-                    </ThemedText>
-                    <ArrowRight2
-                      size="10"
-                      color={isDark ? accent.iconDark : accent.iconLight}
-                      variant="Linear"
-                    />
-                  </Pressable>
-                </View>
-
-                {/* Conditional Slim Mega-Discounts Sub-Row */}
-                {summaryStats.deepDiscounts > 0 && (
+                return (
                   <View
                     style={{
-                      borderTopWidth: 1,
-                      borderColor: isDark
-                        ? 'rgba(255, 255, 255, 0.06)'
-                        : 'rgba(0, 0, 0, 0.05)',
+                      backgroundColor: cardBgColor,
+                      borderWidth: 1,
+                      borderColor: adaptiveBorderColor,
                     }}
-                    className="flex-row items-center justify-between pt-2 mt-2.5"
+                    className="rounded-3xl p-3.5 mb-4"
                   >
-                    <View className="flex-row items-center gap-1.5 flex-1 pr-2">
-                      <TrendDown size="12" color="#22c55e" variant="Bold" />
-                      <ThemedText
-                        style={{ color: '#22c55e' }}
-                        numberOfLines={1}
-                        className="text-[10px] font-montBold"
+                    {/* ROW 1: Date (Left) + Total Savings & Deal Count + Chevron (Right) */}
+                    <Pressable
+                      onPress={handleToggleSummary}
+                      hitSlop={6}
+                      className="flex-row items-center justify-between gap-2 active:opacity-75"
+                    >
+                      <View className="flex-row items-center gap-2 shrink-0">
+                        <View className="w-2 h-2 rounded-full bg-emerald-500" />
+                        <ThemedText className="text-xs font-montBlack tracking-tight">
+                          {shortMonth} {day}
+                        </ThemedText>
+                      </View>
+
+                      <View className="flex-row items-center gap-2 shrink" style={{ minWidth: 0 }}>
+                        <View className="flex-row items-baseline gap-1.5 shrink" style={{ minWidth: 0 }}>
+                          <ThemedText
+                            style={{ color: '#22c55e' }}
+                            numberOfLines={1}
+                            className="text-base font-montBlack tracking-tight"
+                          >
+                            ${Math.round(summaryStats.totalSavedUsd).toLocaleString()} off
+                          </ThemedText>
+                          <ThemedText className="text-[11px] font-montBold opacity-40">
+                            ·
+                          </ThemedText>
+                          <ThemedText
+                            numberOfLines={1}
+                            className="text-xs font-montBold opacity-80"
+                          >
+                            {summaryStats.totalDeals} deals
+                          </ThemedText>
+                        </View>
+
+                        <View
+                          style={{
+                            backgroundColor: isDark
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(0,0,0,0.06)',
+                          }}
+                          className="w-6 h-6 rounded-full items-center justify-center shrink-0"
+                        >
+                          <View
+                            style={{
+                              transform: [{ rotate: summaryCollapsed ? '90deg' : '-90deg' }],
+                            }}
+                          >
+                            <ArrowRight2
+                              size="12"
+                              color={isDark ? '#e4e4e7' : '#3f3f46'}
+                              variant="Linear"
+                            />
+                          </View>
+                        </View>
+                      </View>
+                    </Pressable>
+
+                    {/* ROW 2: Horizontal Store Badges with Counts */}
+                    {summaryStats.topStores.length > 0 && (
+                      <ScrollView
+                        horizontal
+                        nestedScrollEnabled
+                        showsHorizontalScrollIndicator={false}
+                        className="mt-3"
+                        contentContainerStyle={{ gap: 7, paddingRight: 4 }}
                       >
-                        {summaryStats.deepDiscounts} mega{' '}
-                        {summaryStats.deepDiscounts === 1 ? 'deal' : 'deals'} at 75%+ off today
-                      </ThemedText>
-                    </View>
-                    <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                      {shortMonth} {day}
-                    </ThemedText>
+                        {summaryStats.topStores.map((store) => (
+                          <Pressable
+                            key={store.id}
+                            onPress={() => handlePlatformChange(store.id)}
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="px-2.5 py-1.5 rounded-full flex-row items-center gap-1.5 active:opacity-70"
+                          >
+                            {store.iconUri ? (
+                              <Image
+                                source={{ uri: store.iconUri }}
+                                style={{ width: 13, height: 13, borderRadius: 3 }}
+                                contentFit="contain"
+                              />
+                            ) : (
+                              <Shop size="12" color={accent.primary} variant="Bold" />
+                            )}
+                            <ThemedText className="text-[11px] font-montBold">
+                              {store.label}
+                            </ThemedText>
+                            <View
+                              style={{ backgroundColor: accent.tintBg }}
+                              className="px-1.5 py-0.5 rounded-full"
+                            >
+                              <ThemedText
+                                style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                                className="text-[10px] font-montBlack"
+                              >
+                                {store.count}
+                              </ThemedText>
+                            </View>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    )}
+
+                    {/* EXPANDED DRAWER */}
+                    {!summaryCollapsed && (
+                      <View
+                        style={{ borderTopWidth: 1, borderColor: hairlineColor }}
+                        className="mt-3 pt-3 gap-2.5"
+                      >
+                        {/* 2-Column Info Grid */}
+                        <View className="flex-row gap-2">
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                              minWidth: 0,
+                            }}
+                            className="flex-1 rounded-2xl px-3 py-2.5"
+                          >
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
+                            >
+                              {localTotalSaved ? 'Local Savings' : 'Top Discount'}
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.8}
+                              className="text-sm font-montBlack mt-0.5"
+                            >
+                              {localTotalSaved || `Up to ${summaryStats.maxDiscount}%`}
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[10px] font-mont text-zinc-500 dark:text-zinc-400 mt-0.5"
+                            >
+                              Avg {summaryStats.avgDiscount}% off retail
+                            </ThemedText>
+                          </View>
+
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                              minWidth: 0,
+                            }}
+                            className="flex-1 rounded-2xl px-3 py-2.5"
+                          >
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
+                            >
+                              Deep Cuts
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              style={{ color: '#22c55e' }}
+                              className="text-sm font-montBlack mt-0.5"
+                            >
+                              {summaryStats.megaDeals} at 75%+ off
+                            </ThemedText>
+                            <ThemedText
+                              numberOfLines={1}
+                              className="text-[10px] font-mont text-zinc-500 dark:text-zinc-400 mt-0.5"
+                            >
+                              Up to {summaryStats.maxDiscount}% max
+                            </ThemedText>
+                          </View>
+                        </View>
+
+                        {/* Discount Mix Bar + Quick Filter Actions */}
+                        <View
+                          style={{
+                            backgroundColor: subCardBg,
+                            borderColor: adaptiveBorderColor,
+                            borderWidth: 1,
+                          }}
+                          className="rounded-2xl px-3 py-2.5"
+                        >
+                          <View
+                            style={{
+                              backgroundColor: isDark
+                                ? 'rgba(255,255,255,0.08)'
+                                : 'rgba(0,0,0,0.08)',
+                            }}
+                            className="w-full h-1.5 rounded-full overflow-hidden flex-row"
+                          >
+                            {megaPct > 0 && (
+                              <View
+                                style={{ width: `${megaPct}%`, backgroundColor: '#22c55e' }}
+                                className="h-full"
+                              />
+                            )}
+                            {solidPct > 0 && (
+                              <View
+                                style={{ width: `${solidPct}%`, backgroundColor: accent.primary }}
+                                className="h-full"
+                              />
+                            )}
+                            {standardPct > 0 && (
+                              <View
+                                style={{ width: `${standardPct}%`, backgroundColor: '#f59e0b' }}
+                                className="h-full"
+                              />
+                            )}
+                          </View>
+
+                          <View className="flex-row items-center justify-between flex-wrap gap-2 mt-2">
+                            <View className="flex-row items-center gap-3">
+                              <View className="flex-row items-center gap-1.5">
+                                <View style={{ backgroundColor: '#22c55e' }} className="w-2 h-2 rounded-full" />
+                                <ThemedText className="text-[10px] font-montBold">
+                                  {summaryStats.megaDeals} (75%+)
+                                </ThemedText>
+                              </View>
+                              <View className="flex-row items-center gap-1.5">
+                                <View style={{ backgroundColor: accent.primary }} className="w-2 h-2 rounded-full" />
+                                <ThemedText className="text-[10px] font-montBold opacity-80">
+                                  {summaryStats.solidDeals} (50%+)
+                                </ThemedText>
+                              </View>
+                            </View>
+
+                            <Pressable
+                              onPress={() => {
+                                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                                setCurrentPage(1);
+                                setIsAAA(true);
+                                setShowFilterBar(true);
+                              }}
+                              hitSlop={6}
+                              className="flex-row items-center gap-1 active:opacity-65"
+                            >
+                              <Flash size="10" color="#f59e0b" variant="Bold" />
+                              <ThemedText className="text-[10px] font-montBlack text-amber-500">
+                                AAA Only
+                              </ThemedText>
+                            </Pressable>
+                          </View>
+                        </View>
+
+                        {/* Biggest Discount Spotlight Card */}
+                        {summaryStats.bestDeal && (
+                          <View
+                            style={{
+                              backgroundColor: subCardBg,
+                              borderColor: adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="rounded-2xl px-3 py-2.5 flex-row items-center justify-between gap-3"
+                          >
+                            <View className="flex-1" style={{ minWidth: 0 }}>
+                              <ThemedText className="text-[9px] font-montBold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                                Biggest Discount
+                              </ThemedText>
+                              <ThemedText
+                                numberOfLines={1}
+                                className="text-xs font-montBlack tracking-tight mt-0.5"
+                              >
+                                {summaryStats.bestDeal.title}
+                              </ThemedText>
+                            </View>
+
+                            <View className="bg-emerald-500/15 px-2.5 py-1 rounded-full shrink-0">
+                              <ThemedText className="text-[11px] font-montBlack text-emerald-500">
+                                -{summaryStats.bestDeal.discount}% · {summaryStats.bestDeal.salePrice}
+                              </ThemedText>
+                            </View>
+                          </View>
+                        )}
+                      </View>
+                    )}
                   </View>
-                )}
-              </View>
+                );
+              })()}
 
               <BestDealsCarousel />
             </>

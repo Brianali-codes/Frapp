@@ -1,5 +1,4 @@
-import { useFocusEffect } from 'expo-router';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Platform,
@@ -18,16 +17,19 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useTranslation } from 'react-i18next';
+
 import QuickContextMenu from '@/components/custom/QuickContextMenu';
 import { openDealLink } from '@/lib/openDealLink';
 import { useViewedItem } from '@/lib/viewedItems';
+import { useSavedItem } from '@/lib/savedStore';
 import { useCurrency } from '@/hooks/useCurrency';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useTranslation } from 'react-i18next';
 import { ThemedText } from '@/components/ThemedText';
 import { ThemedView } from '@/components/ThemedView';
 import { FreeGiveaway } from '@/types';
 import { useCustomTheme } from '@/context/ThemeContext';
+
 import ArrowCircleRight from 'iconsax-react-nativejs/dist/cjs/ArrowCircleRight';
 import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
 import ShareIcon from 'iconsax-react-nativejs/dist/cjs/Share';
@@ -47,17 +49,6 @@ export type DealCardVariant = 'poster' | 'normal' | 'compact' | 'minimal';
 
 const ALERTS_STORAGE_KEY = '@frapp_price_alerts';
 const ALERT_EMAIL_STORAGE_KEY = '@frapp_alert_email';
-
-// Smooth zero-dependency exponential vignette stops for Poster cards
-const POSTER_SCRIM_STOPS: { height: `${number}%`; opacity: number }[] = [
-  { height: '72%', opacity: 0.05 },
-  { height: '62%', opacity: 0.1 },
-  { height: '52%', opacity: 0.16 },
-  { height: '42%', opacity: 0.24 },
-  { height: '32%', opacity: 0.34 },
-  { height: '22%', opacity: 0.48 },
-  { height: '13%', opacity: 0.62 },
-];
 
 // Animated Favorite Button Component with Sparkle Burst
 const SPARKLE_COUNT = 6;
@@ -367,7 +358,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
   return compiledMap;
 };
 
-export default function DealItem({
+function DealItem({
   giveaway,
   variant = 'normal',
   ctaText,
@@ -390,7 +381,9 @@ export default function DealItem({
     setContextMenuVisible(true);
   };
 
-  const [internalIsSaved, setInternalIsSaved] = useState(false);
+  const { isSaved: storeIsSaved, toggle: toggleStoreSave } = useSavedItem(giveaway.id);
+  const isSaved = externalIsSaved !== undefined ? externalIsSaved : storeIsSaved;
+
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
   const [extendedData, setExtendedData] = useState<ExtendedDealData | null>(null);
   const [loadingExtended, setLoadingExtended] = useState(false);
@@ -407,7 +400,6 @@ export default function DealItem({
     text: string;
   } | null>(null);
 
-  const isSaved = externalIsSaved !== undefined ? externalIsSaved : internalIsSaved;
   const translateY = useRef(new Animated.Value(0)).current;
   const claimScale = useRef(new Animated.Value(1)).current;
 
@@ -491,38 +483,6 @@ export default function DealItem({
       isMounted = false;
     };
   }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (externalIsSaved !== undefined) return;
-
-      let isActive = true;
-
-      const checkSavedStatus = async () => {
-        try {
-          const stored = await AsyncStorage.getItem('saved_giveaways');
-
-          if (!isActive) return;
-
-          if (stored) {
-            const parsed: FreeGiveaway[] = JSON.parse(stored);
-            const exists = parsed.some((item) => item.id === giveaway.id);
-            setInternalIsSaved(exists);
-          } else {
-            setInternalIsSaved(false);
-          }
-        } catch (error) {
-          console.error('Failed to read saved list:', error);
-        }
-      };
-
-      checkSavedStatus();
-
-      return () => {
-        isActive = false;
-      };
-    }, [giveaway.id, externalIsSaved])
-  );
 
   // Load existing price alert and remembered email when modal opens
   useEffect(() => {
@@ -654,28 +614,12 @@ export default function DealItem({
     };
   }, [modalVisible, giveaway.title]);
 
-  const handleToggleSave = async () => {
+  const handleToggleSave = () => {
     if (externalOnToggleSave) {
       externalOnToggleSave();
       return;
     }
-
-    try {
-      const stored = await AsyncStorage.getItem('saved_giveaways');
-      let parsed: FreeGiveaway[] = stored ? JSON.parse(stored) : [];
-
-      if (isSaved) {
-        parsed = parsed.filter((item) => item.id !== giveaway.id);
-        setInternalIsSaved(false);
-      } else {
-        parsed.push(giveaway);
-        setInternalIsSaved(true);
-      }
-
-      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(parsed));
-    } catch (error) {
-      console.error('Error modifying saved list:', error);
-    }
+    toggleStoreSave(giveaway);
   };
 
   const handleClaimPressIn = () => {
@@ -748,7 +692,7 @@ export default function DealItem({
   const localLowestPrice = lowestPriceEverVal !== null ? formatSecondary(lowestPriceEverVal) : null;
   const localTargetPrice = formatSecondary(targetPrice);
 
-  const imageUri = giveaway.image || giveaway.thumbnail;
+  const imageUri = giveaway.thumbnail || giveaway.image;
 
   const openAlertSheet = () => {
     const initialTarget = existingAlert
@@ -955,7 +899,7 @@ export default function DealItem({
 
   return (
     <>
-      {/* POSTER VARIANT (Mobile-First Full-Bleed Showcase) */}
+      {/* POSTER VARIANT (Clean Top Artwork + Frosted Glass Bottom Dock) */}
       {isPoster && (
         <Pressable
           onPress={handleOpenModal}
@@ -987,10 +931,11 @@ export default function DealItem({
             ]}
             className="w-full mb-4 relative"
           >
+            {/* Unobstructed Full-Bleed Artwork */}
             {imageUri ? (
               <Image
                 source={{ uri: imageUri }}
-                style={{ width: '100%', height: '100%' }}
+                style={{ width: '100%', height: 238 }}
                 contentFit="cover"
               />
             ) : (
@@ -999,30 +944,15 @@ export default function DealItem({
               </View>
             )}
 
-            {/* Subtle top shade so floating badges stay crisp over bright artwork */}
-            <View
-              pointerEvents="none"
-              style={{ backgroundColor: 'rgba(8, 8, 12, 0.28)', height: '28%' }}
-              className="absolute top-0 inset-x-0"
-            />
-            <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
-
-            {/* Smooth 7-stop exponential bottom vignette (zero extra dependencies) */}
-            {POSTER_SCRIM_STOPS.map((stop, idx) => (
-              <View
-                key={idx}
-                pointerEvents="none"
-                style={{
-                  backgroundColor: `rgba(8, 8, 12, ${stop.opacity})`,
-                  height: stop.height,
-                }}
-                className="absolute bottom-0 inset-x-0"
-              />
-            ))}
-
-            {/* Top Floating Pills */}
+            {/* Top Floating Pills (Blended directly over raw artwork — zero top overlay) */}
             <View className="absolute top-3 inset-x-3 flex-row items-center justify-between gap-2">
-              <View className="bg-black/70 px-2.5 py-1.5 rounded-full border border-white/15 flex-row items-center gap-1.5 shrink">
+              <View
+                style={{
+                  backgroundColor: 'rgba(10, 10, 14, 0.42)',
+                  borderColor: 'rgba(255, 255, 255, 0.2)',
+                }}
+                className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1.5 shrink"
+              >
                 {currentStoreIcon ? (
                   <Image
                     source={{ uri: currentStoreIcon }}
@@ -1030,10 +960,15 @@ export default function DealItem({
                     contentFit="contain"
                   />
                 ) : (
-                  <Shop size="12" color={accent.iconDark} variant="Bold" />
+                  <Shop size="12" color="#ffffff" variant="Bold" />
                 )}
                 <Text
                   numberOfLines={1}
+                  style={{
+                    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+                    textShadowOffset: { width: 0, height: 1 },
+                    textShadowRadius: 2,
+                  }}
                   className="text-[10px] font-montBlack text-white uppercase tracking-wider max-w-[125px]"
                 >
                   {displayPlatform}
@@ -1042,7 +977,13 @@ export default function DealItem({
 
               <View className="flex-row items-center gap-1.5 shrink-0">
                 {isFree ? (
-                  <View className="bg-emerald-500/90 px-2.5 py-1.5 rounded-full border border-emerald-300/30">
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(16, 185, 129, 0.78)',
+                      borderColor: 'rgba(255, 255, 255, 0.25)',
+                    }}
+                    className="px-2.5 py-1.5 rounded-full border"
+                  >
                     <Text className="text-[9px] font-montBlack text-white uppercase tracking-wider">
                       100% OFF
                     </Text>
@@ -1069,72 +1010,76 @@ export default function DealItem({
               </View>
             </View>
 
-            {/* Bottom Content & Action Bar */}
-            <View className="absolute bottom-0 inset-x-0 px-3.5 pb-3.5 pt-2">
-              {/* Metadata Micro-Row */}
-              <View className="flex-row items-center gap-1.5 mb-1.5 flex-wrap">
-                {activeSteamPercent && activeSteamPercent !== '0' && (
-                  <View className="bg-black/65 px-2 py-0.5 rounded-md border border-white/15 flex-row items-center gap-1">
-                    <Star1 size="10" color="#eab308" variant="Bold" />
-                    <Text className="text-[9px] font-montBlack text-white">
-                      {activeSteamPercent}% Steam
-                    </Text>
-                  </View>
-                )}
+            {/* Bottom Frosted Glass Dock */}
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(255, 255, 255, 0.16)',
+                overflow: 'hidden',
+              }}
+              className="absolute bottom-0 inset-x-0 px-3.5 py-3"
+            >
+              {/* Pixel-Aligned Blurred Backdrop */}
+              {imageUri && (
+                <Image
+                  source={{ uri: imageUri }}
+                  blurRadius={Platform.OS === 'android' ? 18 : 26}
+                  style={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: 238,
+                  }}
+                  contentFit="cover"
+                />
+              )}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundColor: 'rgba(10, 10, 14, 0.58)',
+                }}
+              />
 
-                {activeMetacritic && activeMetacritic !== '0' && (
-                  <View className="bg-amber-500/25 px-2 py-0.5 rounded-md border border-amber-400/35">
-                    <Text className="text-[9px] font-montBlack text-amber-200 uppercase">
-                      MC {activeMetacritic}
-                    </Text>
-                  </View>
-                )}
+              {/* Title + Compact Trust/Alert Pill */}
+              <View className="flex-row items-center gap-1.5 mb-1">
+                <Text
+                  numberOfLines={1}
+                  className="text-white font-montBlack text-[15px] leading-snug tracking-tight flex-1"
+                >
+                  {giveaway.title}
+                </Text>
 
-                {hasValidPrice && parseFloat(totalCashSaved) >= 5 && (
-                  <View className="bg-emerald-500/20 px-2 py-0.5 rounded-md border border-emerald-400/30">
-                    <Text className="text-[8px] font-montBlack text-emerald-300 uppercase tracking-wider">
-                      Save ${totalCashSaved}
-                    </Text>
-                  </View>
-                )}
-
-                {existingAlert && (
+                {existingAlert ? (
                   <View
                     style={{ backgroundColor: accent.primary }}
-                    className="px-2 py-0.5 rounded-md flex-row items-center gap-1"
+                    className="px-1.5 py-0.5 rounded-md flex-row items-center gap-0.5 shrink-0"
                   >
                     <Notification size="9" color="#ffffff" variant="Bold" />
                     <Text className="text-[8px] font-montBlack text-white">
-                      ≤ ${existingAlert.targetPrice.toFixed(0)}
+                      ≤${existingAlert.targetPrice.toFixed(0)}
                     </Text>
                   </View>
-                )}
+                ) : activeSteamPercent && activeSteamPercent !== '0' ? (
+                  <View className="bg-white/15 px-1.5 py-0.5 rounded-md flex-row items-center gap-0.5 shrink-0">
+                    <Star1 size="9" color="#eab308" variant="Bold" />
+                    <Text className="text-[8px] font-montBlack text-white">
+                      {activeSteamPercent}%
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
-              {/* Hero Title */}
-              <Text
-                numberOfLines={2}
-                style={{
-                  textShadowColor: 'rgba(0, 0, 0, 0.65)',
-                  textShadowOffset: { width: 0, height: 1 },
-                  textShadowRadius: 4,
-                }}
-                className="text-white font-montBlack text-[18px] leading-snug tracking-tight mb-2.5"
-              >
-                {giveaway.title}
-              </Text>
-
-              {/* Hairline Footer Row: Price + Quick Actions + Claim Pill */}
-              <View
-                style={{
-                  borderTopWidth: 1,
-                  borderColor: 'rgba(255, 255, 255, 0.14)',
-                }}
-                className="flex-row items-center justify-between gap-2 pt-2.5"
-              >
+              {/* Price + Quick Actions + Claim Pill */}
+              <View className="flex-row items-center justify-between gap-2 mt-1">
                 <View className="shrink">
                   <View className="flex-row items-baseline gap-1.5">
-                    <Text className="font-montBlack text-base text-emerald-400 tracking-tight">
+                    <Text className="font-montBlack text-[15px] text-emerald-400 tracking-tight">
                       {isFree ? t('deals.free_uppercase', 'FREE') : `$${salePriceNum.toFixed(2)}`}
                     </Text>
                     {hasValidPrice && (
@@ -1144,7 +1089,7 @@ export default function DealItem({
                     )}
                   </View>
                   {localSalePrice && (
-                    <Text className="text-[9px] font-mont text-zinc-300/75 mt-0.5">
+                    <Text className="text-[9px] font-mont text-zinc-300/75">
                       {localSalePrice}
                     </Text>
                   )}
@@ -1158,8 +1103,8 @@ export default function DealItem({
                       backgroundColor: 'rgba(255, 255, 255, 0.14)',
                       borderColor: 'rgba(255, 255, 255, 0.22)',
                     }}
-                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
-                    iconSize="15"
+                    className="w-8 h-8 rounded-full border items-center justify-center active:opacity-70"
+                    iconSize="14"
                     inactiveColor="#ffffff"
                     hitSlop={6}
                   />
@@ -1171,9 +1116,9 @@ export default function DealItem({
                       backgroundColor: 'rgba(255, 255, 255, 0.14)',
                       borderColor: 'rgba(255, 255, 255, 0.22)',
                     }}
-                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
+                    className="w-8 h-8 rounded-full border items-center justify-center active:opacity-70"
                   >
-                    <ShareIcon size="15" color="#ffffff" variant="Outline" />
+                    <ShareIcon size="14" color="#ffffff" variant="Outline" />
                   </Pressable>
 
                   <Animated.View style={{ transform: [{ scale: claimScale }] }}>
@@ -1183,9 +1128,9 @@ export default function DealItem({
                       onPress={() => handleOpenClaimSite()}
                       hitSlop={4}
                       style={{ backgroundColor: accent.primary }}
-                      className="h-9 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85 shadow-md"
+                      className="h-8 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85"
                     >
-                      <ExportSquare size="13" color="#ffffff" variant="Bold" />
+                      <ExportSquare size="12" color="#ffffff" variant="Bold" />
                       <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
                         {resolvedCtaText}
                       </Text>
@@ -2178,3 +2123,5 @@ export default function DealItem({
     </>
   );
 }
+
+export default React.memo(DealItem);

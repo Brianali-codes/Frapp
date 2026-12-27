@@ -20,7 +20,6 @@ import { useTranslation } from 'react-i18next';
 import { ThemedText } from '@/components/ThemedText';
 import { FreeGiveaway } from '@/types';
 import { useCustomTheme } from '@/context/ThemeContext';
-import ArrowRight from 'iconsax-react-nativejs/dist/cjs/ArrowRight';
 import ShareIcon from 'iconsax-react-nativejs/dist/cjs/Share';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
 import CalendarTick from 'iconsax-react-nativejs/dist/cjs/CalendarTick';
@@ -31,11 +30,11 @@ import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
 import TrendDown from 'iconsax-react-nativejs/dist/cjs/TrendDown';
 import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 
-const CORE_BANNER_HEIGHT = 168;
+const POSTER_CARD_HEIGHT = 208;
 const AUTOSCROLL_INTERVAL = 5000;
 const HORIZONTAL_PADDING = 16; // Matches parent ScrollView px-4
 const CARD_GAP = 12;
-const PEEK_WIDTH = 26; // Reveals next slide edge so users know they can swipe
+const PEEK_WIDTH = 18; // Subtle peek without squeezing the card width
 
 // Animated Favorite Button Component with Sparkle Burst
 const SPARKLE_COUNT = 6;
@@ -688,7 +687,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
     return (
       <View className="mb-6">
         <View
-          style={{ height: 272, backgroundColor: placeholderBg }}
+          style={{ height: POSTER_CARD_HEIGHT, backgroundColor: placeholderBg }}
           className="w-full rounded-3xl opacity-30 animate-pulse"
         />
       </View>
@@ -794,7 +793,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
               : t('deals.store', { defaultValue: 'Digital Store' }));
           const storeIcon = storeMeta?.icon || null;
           const cardLocalPrice = formatSecondary(deal.salePrice);
-          const slideImageUri = deal.image || deal.thumbnail;
+          const slideImageUri = deal.thumbnail || deal.image;
           const pctOff = deal.savings ? Math.round(parseFloat(deal.savings)) : 0;
 
           const inputRange = [
@@ -824,51 +823,58 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                 onPress={() => handleCardPress(deal)}
                 style={[
                   {
+                    height: POSTER_CARD_HEIGHT,
                     borderWidth: 1,
-                    borderColor: adaptiveBorderColor,
-                    backgroundColor: cardBgColor,
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(0, 0, 0, 0.12)',
+                    backgroundColor: '#101016',
                   },
                   shadowStyle,
                 ]}
-                className="rounded-3xl overflow-hidden active:opacity-95"
+                className="rounded-3xl overflow-hidden relative active:opacity-95"
               >
-                {/* Artwork Banner */}
-                <View
-                  style={{ height: CORE_BANNER_HEIGHT }}
-                  className="w-full relative bg-zinc-900 overflow-hidden"
-                >
-                  {slideImageUri ? (
-                    <Image
-                      source={{ uri: slideImageUri }}
-                      style={{ width: '100%', height: '100%' }}
-                      contentFit="cover"
-                    />
-                  ) : (
-                    <View className="w-full h-full items-center justify-center bg-zinc-900">
-                      <Game size="36" color={accent.primary} variant="Broken" />
-                    </View>
-                  )}
-
-                  {/* Soft scrim so floating pills stay crisp */}
-                  <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
-                  <View
-                    pointerEvents="none"
-                    style={{ backgroundColor: 'rgba(10,10,14,0.45)', height: '42%' }}
-                    className="absolute bottom-0 inset-x-0"
+                {/* Unobstructed Full-Bleed Artwork */}
+                {slideImageUri ? (
+                  <Image
+                    source={{ uri: slideImageUri }}
+                    style={{ width: cardWidth, height: POSTER_CARD_HEIGHT }}
+                    contentFit="cover"
+                    contentPosition="center"
                   />
+                ) : (
+                  <View className="w-full h-full items-center justify-center bg-zinc-900">
+                    <Game size="36" color={accent.primary} variant="Broken" />
+                  </View>
+                )}
 
-                  {/* TOP LEFT RANK + DISCOUNT BADGE */}
-                  <View className="absolute top-3 left-3 flex-row items-center gap-1.5 z-10">
-                    <View className="bg-black/75 px-2.5 py-1 rounded-full border border-white/15 flex-row items-center gap-1">
+                {/* Top Floating Pills (Blended directly over raw artwork — zero top overlay) */}
+                <View className="absolute top-3 inset-x-3 flex-row items-center justify-between gap-2 z-10">
+                  <View className="flex-row items-center gap-1.5 shrink-0">
+                    <View
+                      style={{
+                        backgroundColor: 'rgba(10, 10, 14, 0.42)',
+                        borderColor: 'rgba(255, 255, 255, 0.2)',
+                      }}
+                      className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1"
+                    >
                       <Flash size="10" color="#eab308" variant="Bold" />
-                      <Text className="text-[9px] font-montBlack text-yellow-400 tracking-wider">
+                      <Text
+                        style={{
+                          textShadowColor: 'rgba(0, 0, 0, 0.5)',
+                          textShadowOffset: { width: 0, height: 1 },
+                          textShadowRadius: 2,
+                        }}
+                        className="text-[9px] font-montBlack text-yellow-400 tracking-wider"
+                      >
                         TOP #{rankIndex + 1}
                       </Text>
                     </View>
+
                     {pctOff > 0 && (
                       <View
                         style={{ backgroundColor: accent.primary }}
-                        className="px-2.5 py-1 rounded-full shadow-sm"
+                        className="px-2 py-1.5 rounded-full"
                       >
                         <Text className="text-[9px] font-montBlack text-white uppercase tracking-wider">
                           -{pctOff}%
@@ -877,90 +883,120 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
                     )}
                   </View>
 
-                  {/* TOP RIGHT STORE BADGE */}
-                  <View className="absolute top-3 right-3 bg-black/75 px-2.5 py-1 rounded-full border border-white/15 flex-row items-center gap-1.5 z-10">
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(10, 10, 14, 0.42)',
+                      borderColor: 'rgba(255, 255, 255, 0.2)',
+                    }}
+                    className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1.5 shrink"
+                  >
                     {storeIcon ? (
                       <Image
                         source={{ uri: storeIcon }}
-                        style={{ width: 13, height: 13 }}
+                        style={{ width: 13, height: 13, borderRadius: 3 }}
                         contentFit="contain"
                       />
                     ) : (
-                      <Shop size="12" color={accent.iconDark} variant="Bold" />
+                      <Shop size="12" color="#ffffff" variant="Bold" />
                     )}
                     <Text
                       numberOfLines={1}
-                      style={{ color: accent.iconDark }}
-                      className="text-[9px] font-montBlack uppercase tracking-wider max-w-[96px]"
+                      style={{
+                        textShadowColor: 'rgba(0, 0, 0, 0.5)',
+                        textShadowOffset: { width: 0, height: 1 },
+                        textShadowRadius: 2,
+                      }}
+                      className="text-[9px] font-montBlack text-white uppercase tracking-wider max-w-[96px]"
                     >
                       {storeName}
                     </Text>
                   </View>
+                </View>
 
-                  {/* BOTTOM RIGHT COUNTER BADGE */}
-                  <View className="absolute bottom-2.5 right-3 bg-black/70 px-2 py-0.5 rounded-full border border-white/10">
-                    <Text className="text-[9px] font-montBold text-white/90">
+                {/* Bottom Frosted Glass Dock */}
+                <View
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: 'rgba(255, 255, 255, 0.16)',
+                    overflow: 'hidden',
+                  }}
+                  className="absolute bottom-0 inset-x-0 px-3.5 py-3"
+                >
+                  {/* Pixel-Aligned Blurred Backdrop */}
+                  {slideImageUri && (
+                    <Image
+                      source={{ uri: slideImageUri }}
+                      blurRadius={Platform.OS === 'android' ? 18 : 26}
+                      style={{
+                        position: 'absolute',
+                        bottom: 0,
+                        left: 0,
+                        width: cardWidth,
+                        height: POSTER_CARD_HEIGHT,
+                      }}
+                      contentFit="cover"
+                      contentPosition="center"
+                    />
+                  )}
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      backgroundColor: 'rgba(10, 10, 14, 0.58)',
+                    }}
+                  />
+
+                  {/* Title + Counter */}
+                  <View className="flex-row items-center justify-between gap-2 mb-1">
+                    <Text
+                      numberOfLines={1}
+                      className="text-white font-montBlack text-[15px] leading-snug tracking-tight flex-1"
+                    >
+                      {deal.title}
+                    </Text>
+                    <Text className="text-[10px] font-montBold text-white/65 shrink-0">
                       {rankIndex + 1}/{items.length}
                     </Text>
                   </View>
-                </View>
 
-                {/* Card Copy & Footer */}
-                <View className="p-4">
-                  <View>
-                    <ThemedText
-                      numberOfLines={1}
-                      className="font-montBlack text-base tracking-tight mb-1"
-                    >
-                      {deal.title}
-                    </ThemedText>
-                    <ThemedText
-                      numberOfLines={2}
-                      style={{ minHeight: 34 }}
-                      className="text-zinc-500 dark:text-zinc-400 text-xs leading-snug font-mont"
-                    >
-                      {deal.description}
-                    </ThemedText>
-                  </View>
-
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderColor: isDark
-                        ? 'rgba(255,255,255,0.06)'
-                        : 'rgba(0,0,0,0.05)',
-                    }}
-                    className="flex-row items-center justify-between pt-3 mt-2.5"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <ThemedText
-                        style={{ color: accent.primary }}
-                        className="text-[10px] font-montBlack uppercase tracking-widest"
-                      >
-                        {t('deals.titleClaim', { defaultValue: 'Claim' }).replace('.', '')}
-                      </ThemedText>
-                      <ArrowRight size="11" color={accent.primary} variant="Bold" />
-                    </View>
-
-                    <View className="items-end">
-                      <View className="flex-row items-center gap-1.5">
+                  {/* Price + Direct Claim Pill */}
+                  <View className="flex-row items-center justify-between gap-2 mt-0.5">
+                    <View className="shrink">
+                      <View className="flex-row items-baseline gap-1.5">
+                        <Text className="font-montBlack text-[15px] text-emerald-400 tracking-tight">
+                          {deal.worth}
+                        </Text>
                         {deal.normalPrice && (
-                          <Text className="text-[10px] font-montBold line-through text-zinc-400 dark:text-zinc-500">
+                          <Text className="text-[11px] font-montBold line-through text-zinc-300/80">
                             ${deal.normalPrice}
                           </Text>
                         )}
-                        <View className="bg-emerald-500/15 px-2 py-0.5 rounded-full">
-                          <ThemedText className="text-[11px] font-montBlack text-emerald-500">
-                            {deal.worth}
-                          </ThemedText>
-                        </View>
                       </View>
                       {cardLocalPrice && (
-                        <Text className="text-[9px] font-mont text-zinc-400 dark:text-zinc-500 mt-0.5">
+                        <Text className="text-[9px] font-mont text-zinc-300/75">
                           {cardLocalPrice}
                         </Text>
                       )}
                     </View>
+
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        handleOpenDealLink(deal.open_giveaway_url);
+                      }}
+                      hitSlop={6}
+                      style={{ backgroundColor: accent.primary }}
+                      className="h-8 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85"
+                    >
+                      <Gift size="12" color="#ffffff" variant="Bold" />
+                      <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
+                        {t('deals.claim', { defaultValue: 'Claim' })}
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
               </Pressable>
@@ -995,7 +1031,7 @@ export default function BestDealsCarousel({ onDealPress }: BestDealsCarouselProp
         </View>
       )}
 
-      {/* 70% HEIGHT INTERACTIVE DETAIL MODAL */}
+      {/* 72% HEIGHT INTERACTIVE DETAIL MODAL */}
       <Modal
         visible={modalVisible && !!selectedItem}
         animationType="slide"

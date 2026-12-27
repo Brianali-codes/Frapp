@@ -13,6 +13,8 @@ import {
   Pressable,
   Platform,
   ScrollView,
+  Text,
+  useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as SplashScreen from 'expo-splash-screen';
@@ -20,9 +22,11 @@ import 'react-native-reanimated';
 import '../global.css';
 import { useAssets } from 'expo-asset';
 import { ThemedText } from '@/components/ThemedText';
-import Button from '@/components/custom/Button';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CloseCircle from 'iconsax-react-nativejs/dist/cjs/CloseCircle';
+import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
+import ArrowRight2 from 'iconsax-react-nativejs/dist/cjs/ArrowRight2';
+import Flash from 'iconsax-react-nativejs/dist/cjs/Flash';
 import { useTranslation } from 'react-i18next';
 import {
   useFonts,
@@ -34,7 +38,7 @@ import {
 
 const NOTIFICATIONS_KEY = '@frapp_user_notifications_enabled';
 const LANGUAGE_KEY = '@frapp_user_language';
-const CURRENT_VERSION = 'v1.1.7';
+const CURRENT_VERSION = 'v1.1.8';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -47,8 +51,10 @@ interface UpdateInfo {
   latestTag: string;
   releaseName: string;
   publishedAt: string;
+  apkSizeLabel: string;
   changelog: ChangelogLine[];
   downloadUrl: string;
+  releaseUrl: string;
 }
 
 function getNotificationHelpers(): {
@@ -133,9 +139,27 @@ function formatReleaseDate(isoDate?: string): string {
   });
 }
 
+function extractApkSizeLabel(assets?: any[]): string {
+  if (!Array.isArray(assets)) return '';
+  const apk = assets.find(
+    (a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+  );
+  if (!apk || typeof apk.size !== 'number' || apk.size <= 0) return '';
+  return `${(apk.size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getBulletAccentColor(text: string, primary: string, soft: string): string {
+  const lower = text.toLowerCase();
+  if (/^(fix|fixed|bug|patch|resolv|crash)/.test(lower)) return '#f59e0b';
+  if (/^(add|added|new|feat|introduc|launch)/.test(lower)) return '#22c55e';
+  if (/^(perf|fast|speed|improv|upgrad|optimiz|redesign|ui)/.test(lower)) return primary;
+  return soft;
+}
+
 function RootLayoutContent() {
   const { t, i18n } = useTranslation();
-  const { themeMode, accent } = useCustomTheme();
+  const { themeMode, amoledEnabled, accent } = useCustomTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const router = useRouter();
   const rootNavigationRef = useNavigationContainerRef();
   const [isCheckingStorage, setIsCheckingStorage] = useState(true);
@@ -147,13 +171,18 @@ function RootLayoutContent() {
     latestTag: '',
     releaseName: '',
     publishedAt: '',
+    apkSizeLabel: '',
     changelog: [],
     downloadUrl: 'https://frappgiveaways.vercel.app',
+    releaseUrl: '',
   });
 
   const isDark = themeMode === 'dark';
-  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
-  const changelogBoxBg = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.03)';
+  const modalBgColor = isDark ? (amoledEnabled ? '#0e0e11' : '#1e1e24') : '#ffffff';
+  const cardBgColor = isDark ? (amoledEnabled ? '#17171c' : '#26262f') : '#f4f4f6';
+  const adaptiveBorderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
+  const subtleTextColor = isDark ? '#a1a1aa' : '#52525b';
+  const accentTextColor = isDark ? accent.iconDark : accent.iconLight;
 
   const [assets, assetsError] = useAssets([require('@/assets/images/FRAPP_ICON1.png')]);
 
@@ -232,10 +261,12 @@ function RootLayoutContent() {
         if (rawLatestVersion && isNewerVersion(rawLatestVersion, CURRENT_VERSION)) {
           setUpdateInfo({
             latestTag: rawLatestVersion,
-            releaseName: typeof data?.name === 'string' ? data.name : '',
+            releaseName: typeof data?.name === 'string' ? data.name.trim() : '',
             publishedAt: formatReleaseDate(data?.published_at),
+            apkSizeLabel: extractApkSizeLabel(data?.assets),
             changelog: parseReleaseChangelog(data?.body),
             downloadUrl: 'https://frappgiveaways.vercel.app',
+            releaseUrl: typeof data?.html_url === 'string' ? data.html_url : '',
           });
           setUpdateModalVisible(true);
         }
@@ -355,6 +386,11 @@ function RootLayoutContent() {
     );
   }
 
+  const bulletCount = updateInfo.changelog.filter((l) => l.type === 'bullet').length;
+  const showReleaseSubtitle =
+    Boolean(updateInfo.releaseName) &&
+    cleanVersion(updateInfo.releaseName) !== cleanVersion(updateInfo.latestTag);
+
   return (
     <ThemeProvider value={themeMode === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack screenOptions={{ headerShown: false }}>
@@ -365,133 +401,307 @@ function RootLayoutContent() {
 
       <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
 
+      {/* --- UPGRADED UPDATE & CHANGELOG BOTTOM SHEET --- */}
       <Modal
-        animationType="fade"
+        animationType="slide"
         transparent={true}
+        statusBarTranslucent
         visible={updateModalVisible}
         onRequestClose={() => setUpdateModalVisible(false)}
       >
-        <View className="flex-1 items-center justify-center bg-black/60 px-6">
+        <View className="flex-1 justify-end bg-black/65">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setUpdateModalVisible(false)}
+          />
+
           <View
             style={{
-              backgroundColor: isDark ? '#1e1e24' : '#ffffff',
+              backgroundColor: modalBgColor,
               borderColor: adaptiveBorderColor,
-              borderWidth: 1,
+              borderTopWidth: 1,
+              borderLeftWidth: 1,
+              borderRightWidth: 1,
+              paddingBottom: Platform.OS === 'ios' ? 32 : 20,
             }}
-            className="w-full rounded-3xl p-6 shadow-2xl max-w-sm"
+            className="w-full rounded-t-[32px] px-5 pt-3 shadow-2xl"
           >
-            <Pressable
-              onPress={() => setUpdateModalVisible(false)}
-              className="absolute top-4 right-4 active:opacity-60 z-10"
-            >
-              <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
-            </Pressable>
-
-            <ThemedText className="font-montBlack text-lg text-center mt-1 mb-1 tracking-tight">
-              {t('updateModal.title', 'Update Available')}
-            </ThemedText>
-
-            <View className="flex-row items-center justify-center gap-2 mb-3">
+            {/* Grab Handle */}
+            <View className="items-center mb-4">
               <View
-                style={{ backgroundColor: accent.tintBg }}
-                className="px-2.5 py-0.5 rounded-full"
-              >
-                <ThemedText
-                  style={{ color: isDark ? accent.iconDark : accent.iconLight }}
-                  className="font-montBlack text-[11px] uppercase tracking-wider"
+                style={{
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)',
+                }}
+                className="w-10 h-1 rounded-full"
+              />
+            </View>
+
+            {/* Hero Header */}
+            <View className="flex-row items-center justify-between gap-3 mb-4">
+              <View className="flex-row items-center gap-3 flex-1">
+                <View
+                  style={{
+                    borderColor: accent.primary,
+                    borderWidth: 1.5,
+                  }}
+                  className="w-12 h-12 rounded-2xl overflow-hidden shrink-0"
                 >
-                  {CURRENT_VERSION} → {updateInfo.latestTag}
-                </ThemedText>
+                  <Image
+                    source={require('@/assets/images/FRAPP_ICON1.png')}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                </View>
+
+                <View className="flex-1">
+                  <View className="flex-row items-center gap-1.5 mb-0.5">
+                    <View
+                      style={{ backgroundColor: accent.tintBg }}
+                      className="px-2 py-0.5 rounded-full flex-row items-center gap-1"
+                    >
+                      <Flash size="10" color={accentTextColor} variant="Bold" />
+                      <Text
+                        style={{ color: accentTextColor }}
+                        className="text-[9px] font-montBlack uppercase tracking-wider"
+                      >
+                        New Release
+                      </Text>
+                    </View>
+                    {!!updateInfo.apkSizeLabel && (
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2 py-0.5 rounded-full"
+                      >
+                        <ThemedText className="text-[9px] font-montBold opacity-70">
+                          {updateInfo.apkSizeLabel}
+                        </ThemedText>
+                      </View>
+                    )}
+                  </View>
+
+                  <ThemedText
+                    numberOfLines={1}
+                    className="font-montBlack text-lg tracking-tight"
+                  >
+                    {t('updateModal.title', 'Update Available')}
+                  </ThemedText>
+
+                  {showReleaseSubtitle && (
+                    <ThemedText
+                      numberOfLines={1}
+                      style={{ color: subtleTextColor }}
+                      className="font-mont text-[11px] mt-0.5"
+                    >
+                      {updateInfo.releaseName}
+                    </ThemedText>
+                  )}
+                </View>
               </View>
+
+              <Pressable
+                onPress={() => setUpdateModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60 self-start"
+              >
+                <CloseCircle size="24" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            {/* Version Transition Strip */}
+            <View
+              style={{
+                backgroundColor: cardBgColor,
+                borderColor: adaptiveBorderColor,
+                borderWidth: 1,
+              }}
+              className="flex-row items-center justify-between px-3.5 py-2.5 rounded-2xl mb-4"
+            >
+              <View className="flex-row items-center gap-2">
+                <ThemedText
+                  style={{ color: subtleTextColor }}
+                  className="font-montBold text-xs"
+                >
+                  {CURRENT_VERSION}
+                </ThemedText>
+                <ArrowRight2 size="13" color={subtleTextColor} variant="Linear" />
+                <View className="bg-emerald-500/15 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
+                  <Text className="font-montBlack text-xs text-emerald-500">
+                    {updateInfo.latestTag}
+                  </Text>
+                </View>
+              </View>
+
               {!!updateInfo.publishedAt && (
-                <ThemedText className="font-montBold text-[10px] text-zinc-400">
+                <ThemedText
+                  style={{ color: subtleTextColor }}
+                  className="font-montBold text-[11px]"
+                >
                   {updateInfo.publishedAt}
                 </ThemedText>
               )}
             </View>
 
+            {/* Changelog Section */}
             {updateInfo.changelog.length > 0 ? (
-              <View
-                style={{
-                  backgroundColor: changelogBoxBg,
-                  borderColor: adaptiveBorderColor,
-                  borderWidth: 1,
-                  maxHeight: 220,
-                }}
-                className="w-full rounded-2xl p-3.5 mb-5"
-              >
-                <ThemedText className="font-montBold text-[10px] uppercase tracking-widest text-zinc-400 mb-2">
-                  {t('updateModal.whatsNew', "What's New")}
-                </ThemedText>
+              <View className="mb-5">
+                <View className="flex-row items-center justify-between mb-2 px-0.5">
+                  <View className="flex-row items-center gap-2">
+                    <ThemedText className="font-montBlack text-xs uppercase tracking-wider opacity-75">
+                      {t('updateModal.whatsNew', "What's New")}
+                    </ThemedText>
+                    {bulletCount > 0 && (
+                      <View
+                        style={{ backgroundColor: cardBgColor }}
+                        className="px-2 py-0.5 rounded-full"
+                      >
+                        <ThemedText className="text-[10px] font-montBold opacity-65">
+                          {bulletCount} {bulletCount === 1 ? 'change' : 'changes'}
+                        </ThemedText>
+                      </View>
+                    )}
+                  </View>
 
-                <ScrollView
-                  showsVerticalScrollIndicator={true}
-                  nestedScrollEnabled={true}
-                  contentContainerStyle={{ gap: 6, paddingBottom: 4 }}
+                  {!!updateInfo.releaseUrl && (
+                    <Pressable
+                      onPress={() => Linking.openURL(updateInfo.releaseUrl)}
+                      hitSlop={8}
+                      className="flex-row items-center gap-1 active:opacity-65"
+                    >
+                      <ThemedText
+                        style={{ color: accentTextColor }}
+                        className="text-[11px] font-montBold"
+                      >
+                        GitHub
+                      </ThemedText>
+                      <ExportSquare size="11" color={accentTextColor} variant="Linear" />
+                    </Pressable>
+                  )}
+                </View>
+
+                <View
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: adaptiveBorderColor,
+                    borderWidth: 1,
+                    maxHeight: Math.min(280, windowHeight * 0.36),
+                  }}
+                  className="w-full rounded-2xl px-3.5 py-3"
                 >
-                  {updateInfo.changelog.map((line, index) => {
-                    if (line.type === 'heading') {
+                  <ScrollView
+                    showsVerticalScrollIndicator={true}
+                    nestedScrollEnabled={true}
+                    contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                  >
+                    {updateInfo.changelog.map((line, index) => {
+                      if (line.type === 'heading') {
+                        return (
+                          <View
+                            key={index}
+                            style={
+                              index > 0
+                                ? {
+                                    borderTopWidth: 1,
+                                    borderColor: adaptiveBorderColor,
+                                    paddingTop: 8,
+                                    marginTop: 2,
+                                  }
+                                : undefined
+                            }
+                          >
+                            <ThemedText
+                              style={{ color: accentTextColor }}
+                              className="font-montBlack text-[11px] uppercase tracking-wider"
+                            >
+                              {line.text}
+                            </ThemedText>
+                          </View>
+                        );
+                      }
+
+                      if (line.type === 'bullet') {
+                        const dotColor = getBulletAccentColor(
+                          line.text,
+                          accent.primary,
+                          accent.soft
+                        );
+                        return (
+                          <View key={index} className="flex-row items-start gap-2.5">
+                            <View
+                              style={{ backgroundColor: dotColor }}
+                              className="w-2 h-2 rounded-full mt-1.5 shrink-0"
+                            />
+                            <ThemedText className="font-mont text-xs leading-relaxed flex-1 opacity-90">
+                              {line.text}
+                            </ThemedText>
+                          </View>
+                        );
+                      }
+
                       return (
                         <ThemedText
                           key={index}
-                          style={{ color: accent.soft }}
-                          className="font-montBlack text-xs mt-1.5"
+                          style={{ color: subtleTextColor }}
+                          className="font-mont text-xs leading-relaxed"
                         >
                           {line.text}
                         </ThemedText>
                       );
-                    }
-
-                    if (line.type === 'bullet') {
-                      return (
-                        <View key={index} className="flex-row items-start gap-2">
-                          <View
-                            style={{ backgroundColor: accent.primary }}
-                            className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
-                          />
-                          <ThemedText className="font-mont text-xs leading-relaxed flex-1 text-zinc-600 dark:text-zinc-300">
-                            {line.text}
-                          </ThemedText>
-                        </View>
-                      );
-                    }
-
-                    return (
-                      <ThemedText
-                        key={index}
-                        className="font-mont text-xs leading-relaxed text-zinc-500 dark:text-zinc-400"
-                      >
-                        {line.text}
-                      </ThemedText>
-                    );
-                  })}
-                </ScrollView>
+                    })}
+                  </ScrollView>
+                </View>
               </View>
             ) : (
-              <ThemedText className="font-mont text-zinc-500 dark:text-zinc-400 text-[13px] text-center leading-relaxed mb-5 px-2">
+              <ThemedText
+                style={{ color: subtleTextColor }}
+                className="font-mont text-xs leading-relaxed mb-5 px-1"
+              >
                 {t('updateModal.description', {
+                  defaultValue:
+                    'Version {{latest}} is ready with improvements and fixes over {{current}}.',
                   latest: updateInfo.latestTag,
                   current: CURRENT_VERSION,
                 })}
               </ThemedText>
             )}
 
-            <View className="flex-row items-center gap-3 w-full">
-              <Button
-                type="dark"
-                text={t('updateModal.later', 'Later')}
-                onPress={() => setUpdateModalVisible(false)}
-                className="flex-1 font-montBold"
-              />
-              <Button
-                type="primary"
-                text={t('updateModal.updateNow', 'Update Now')}
+            {/* Action Buttons */}
+            <View className="gap-2">
+              <Pressable
                 onPress={() => {
                   setUpdateModalVisible(false);
                   Linking.openURL(updateInfo.downloadUrl);
                 }}
-                className="flex-1 font-montBold"
-              />
+                style={[
+                  { backgroundColor: accent.primary },
+                  Platform.select({
+                    ios: {
+                      shadowColor: accent.primary,
+                      shadowOffset: { width: 0, height: 6 },
+                      shadowOpacity: 0.28,
+                      shadowRadius: 10,
+                    },
+                    android: { elevation: 4 },
+                  }),
+                ]}
+                className="w-full h-12 rounded-full flex-row items-center justify-center gap-2 active:opacity-85"
+              >
+                <ExportSquare size="16" color="#ffffff" variant="Bold" />
+                <Text className="text-white font-montBlack text-xs uppercase tracking-wider">
+                  {t('updateModal.updateNow', 'Update Now')}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setUpdateModalVisible(false)}
+                className="w-full h-10 rounded-full items-center justify-center active:opacity-65"
+              >
+                <ThemedText
+                  style={{ color: subtleTextColor }}
+                  className="font-montBold text-xs"
+                >
+                  {t('updateModal.later', 'Remind me later')}
+                </ThemedText>
+              </Pressable>
             </View>
           </View>
         </View>

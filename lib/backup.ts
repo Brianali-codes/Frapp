@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CLAIMED_GAMES_KEY, SAVED_GIVEAWAYS_KEY } from '@/lib/claimedArchive';
 import { loadSavedCurrency } from '@/lib/currency';
 import { loadFeedPrefs } from '@/lib/feedPrefs';
+import { refreshSavedStore } from '@/lib/savedStore';
 
 export const BACKUP_SCHEMA_VERSION = 1;
 
@@ -13,6 +14,8 @@ const BACKUP_KEYS = [
   '@frapp_alert_email',
   '@frapp_currency_code',
   '@frapp_feed_prefs',
+  '@frapp_notification_prefs',
+  '@frapp_alert_rules_v1',
   '@user_theme_mode',
   '@frapp_accent_color',
   '@frapp_amoled_mode',
@@ -106,7 +109,7 @@ export async function restoreFrappBackupJson(
   await AsyncStorage.multiSet(toWrite);
 
   // Refresh in-memory singletons immediately
-  await Promise.all([loadSavedCurrency(), loadFeedPrefs()]);
+  await Promise.all([loadSavedCurrency(), loadFeedPrefs(), refreshSavedStore()]);
 
   return summarizeDataMap(cleanData);
 }

@@ -1,6 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useFocusEffect } from 'expo-router';
-import { useViewedItem } from '@/lib/viewedItems';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Platform,
@@ -14,14 +12,20 @@ import {
   Animated,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { openDealLink } from '@/lib/openDealLink';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
+import { useTranslation } from 'react-i18next';
+
+import { useViewedItem } from '@/lib/viewedItems';
+import { useSavedItem } from '@/lib/savedStore';
+import { openDealLink } from '@/lib/openDealLink';
 import { ThemedText } from '@/components/ThemedText';
 import { ThemedView } from '@/components/ThemedView';
+import QuickContextMenu from '@/components/custom/QuickContextMenu';
 import { FreeGiveaway } from '@/types';
 import { useCustomTheme } from '@/context/ThemeContext';
 import { useCurrency } from '@/hooks/useCurrency';
-import { useTranslation } from 'react-i18next';
+
 import ArrowCircleRight from 'iconsax-react-nativejs/dist/cjs/ArrowCircleRight';
 import ExportSquare from 'iconsax-react-nativejs/dist/cjs/ExportSquare';
 import ShareIcon from 'iconsax-react-nativejs/dist/cjs/Share';
@@ -33,23 +37,10 @@ import TimerStart from 'iconsax-react-nativejs/dist/cjs/TimerStart';
 import Heart from 'iconsax-react-nativejs/dist/cjs/Heart';
 import Star1 from 'iconsax-react-nativejs/dist/cjs/Star1';
 import Shop from 'iconsax-react-nativejs/dist/cjs/Shop';
-import * as Haptics from 'expo-haptics';
-import QuickContextMenu from '@/components/custom/QuickContextMenu';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export type GiveawayCardVariant = 'poster' | 'normal' | 'compact' | 'minimal';
-
-// Smooth zero-dependency exponential vignette stops for Poster cards
-const POSTER_SCRIM_STOPS: { height: `${number}%`; opacity: number }[] = [
-  { height: '72%', opacity: 0.05 },
-  { height: '62%', opacity: 0.1 },
-  { height: '52%', opacity: 0.16 },
-  { height: '42%', opacity: 0.24 },
-  { height: '32%', opacity: 0.34 },
-  { height: '22%', opacity: 0.48 },
-  { height: '13%', opacity: 0.62 },
-];
 
 // Sparkle Burst Particle Constants
 const SPARKLE_COUNT = 6;
@@ -239,7 +230,7 @@ const compileStoreDictionary = (rawStores: CheapSharkStore[]): Record<string, St
   return compiledMap;
 };
 
-export default function GiveawayItem({
+function GiveawayItem({
   giveaway,
   variant = 'normal',
   ctaText,
@@ -261,7 +252,14 @@ export default function GiveawayItem({
     setContextMenuVisible(true);
   };
 
-  const [localIsSaved, setLocalIsSaved] = useState(isSaved);
+  const { isSaved: storeIsSaved, toggle: toggleStoreSave } = useSavedItem(giveaway.id);
+  const localIsSaved = isSaved || storeIsSaved;
+
+  const handleToggle = () => {
+    toggleStoreSave(giveaway);
+    onToggleSave();
+  };
+
   const [storeMap, setStoreMap] = useState<Record<string, StoreMeta>>(storeMetadataCache || {});
   const translateY = useRef(new Animated.Value(0)).current;
   const claimScale = useRef(new Animated.Value(1)).current;
@@ -366,65 +364,11 @@ export default function GiveawayItem({
     };
 
     updateCountdown();
-    const timerInterval = setInterval(updateCountdown, 1000);
+    const tickMs = !modalVisible && parsedDate - Date.now() > 60 * 60 * 1000 ? 60000 : 1000;
+    const timerInterval = setInterval(updateCountdown, tickMs);
 
     return () => clearInterval(timerInterval);
-  }, [giveaway.end_date]);
-
-  useFocusEffect(
-    useCallback(() => {
-      let isActive = true;
-
-      const checkSavedStatus = async () => {
-        try {
-          const stored = await AsyncStorage.getItem('saved_giveaways');
-
-          if (!isActive) return;
-
-          if (stored) {
-            const parsed: FreeGiveaway[] = JSON.parse(stored);
-            const exists = parsed.some((item) => item.id === giveaway.id);
-            setLocalIsSaved(exists);
-          } else {
-            setLocalIsSaved(false);
-          }
-        } catch (error) {
-          if (isActive) {
-            console.error('Failed to read saved list:', error);
-            setLocalIsSaved(isSaved);
-          }
-        }
-      };
-
-      checkSavedStatus();
-
-      return () => {
-        isActive = false;
-      };
-    }, [giveaway.id, isSaved])
-  );
-
-  const handleToggle = async () => {
-    const nextSavedState = !localIsSaved;
-    setLocalIsSaved(nextSavedState);
-
-    onToggleSave();
-
-    try {
-      const stored = await AsyncStorage.getItem('saved_giveaways');
-      let parsed: FreeGiveaway[] = stored ? JSON.parse(stored) : [];
-
-      if (!nextSavedState) {
-        parsed = parsed.filter((item) => item.id !== giveaway.id);
-      } else {
-        parsed.push(giveaway);
-      }
-
-      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(parsed));
-    } catch (error) {
-      console.error('Error modifying saved list in AsyncStorage:', error);
-    }
-  };
+  }, [giveaway.end_date, modalVisible]);
 
   const handleClaimPressIn = () => {
     Animated.spring(claimScale, {
@@ -567,7 +511,7 @@ export default function GiveawayItem({
 
   return (
     <>
-      {/* POSTER VARIANT (Mobile-First Full-Bleed Showcase) */}
+      {/* POSTER VARIANT (Clean Top Artwork + Frosted Glass Bottom Dock) */}
       {isPoster && (
         <Pressable
           onPress={handleOpenModal}
@@ -599,10 +543,11 @@ export default function GiveawayItem({
             ]}
             className="w-full mb-4 relative"
           >
+            {/* Unobstructed Full-Bleed Artwork */}
             {imageUri ? (
               <Image
                 source={{ uri: imageUri }}
-                style={{ width: '100%', height: '100%' }}
+                style={{ width: '100%', height: 238 }}
                 contentFit="cover"
               />
             ) : (
@@ -611,30 +556,15 @@ export default function GiveawayItem({
               </View>
             )}
 
-            {/* Subtle top shade so header badges stay crisp over bright artwork */}
-            <View
-              pointerEvents="none"
-              style={{ backgroundColor: 'rgba(8, 8, 12, 0.28)', height: '28%' }}
-              className="absolute top-0 inset-x-0"
-            />
-            <View pointerEvents="none" className="absolute inset-0 bg-black/15" />
-
-            {/* Smooth 7-stop exponential bottom vignette (zero extra dependencies) */}
-            {POSTER_SCRIM_STOPS.map((stop, idx) => (
-              <View
-                key={idx}
-                pointerEvents="none"
-                style={{
-                  backgroundColor: `rgba(8, 8, 12, ${stop.opacity})`,
-                  height: stop.height,
-                }}
-                className="absolute bottom-0 inset-x-0"
-              />
-            ))}
-
-            {/* Top Floating Pills */}
+            {/* Top Floating Pills (Blended directly over raw artwork — zero top overlay) */}
             <View className="absolute top-3 inset-x-3 flex-row items-center justify-between gap-2">
-              <View className="bg-black/70 px-2.5 py-1.5 rounded-full border border-white/15 flex-row items-center gap-1.5 shrink">
+              <View
+                style={{
+                  backgroundColor: 'rgba(10, 10, 14, 0.42)',
+                  borderColor: 'rgba(255, 255, 255, 0.2)',
+                }}
+                className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1.5 shrink"
+              >
                 {currentStoreIcon ? (
                   <Image
                     source={{ uri: currentStoreIcon }}
@@ -642,10 +572,15 @@ export default function GiveawayItem({
                     contentFit="contain"
                   />
                 ) : (
-                  <Shop size="12" color={accent.iconDark} variant="Bold" />
+                  <Shop size="12" color="#ffffff" variant="Bold" />
                 )}
                 <Text
                   numberOfLines={1}
+                  style={{
+                    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+                    textShadowOffset: { width: 0, height: 1 },
+                    textShadowRadius: 2,
+                  }}
                   className="text-[10px] font-montBlack text-white uppercase tracking-wider max-w-[125px]"
                 >
                   {displayPlatform}
@@ -657,11 +592,9 @@ export default function GiveawayItem({
                   <View
                     style={{
                       backgroundColor: timeLeft?.isExpired
-                        ? 'rgba(225, 29, 72, 0.88)'
-                        : 'rgba(10, 10, 14, 0.72)',
-                      borderColor: timeLeft?.isExpired
-                        ? 'rgba(255, 255, 255, 0.25)'
-                        : 'rgba(255, 255, 255, 0.16)',
+                        ? 'rgba(225, 29, 72, 0.78)'
+                        : 'rgba(10, 10, 14, 0.42)',
+                      borderColor: 'rgba(255, 255, 255, 0.2)',
                     }}
                     className="px-2.5 py-1.5 rounded-full border flex-row items-center gap-1"
                   >
@@ -670,12 +603,25 @@ export default function GiveawayItem({
                       color={timeLeft?.isExpired ? '#ffffff' : '#fb7185'}
                       variant="Bold"
                     />
-                    <Text className="text-[9px] font-montBlack text-white tracking-wide">
+                    <Text
+                      style={{
+                        textShadowColor: 'rgba(0, 0, 0, 0.5)',
+                        textShadowOffset: { width: 0, height: 1 },
+                        textShadowRadius: 2,
+                      }}
+                      className="text-[9px] font-montBlack text-white tracking-wide"
+                    >
                       {compactCountdown}
                     </Text>
                   </View>
                 ) : (
-                  <View className="bg-emerald-500/90 px-2.5 py-1.5 rounded-full border border-emerald-300/30">
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(16, 185, 129, 0.78)',
+                      borderColor: 'rgba(255, 255, 255, 0.25)',
+                    }}
+                    className="px-2.5 py-1.5 rounded-full border"
+                  >
                     <Text className="text-[9px] font-montBlack text-white uppercase tracking-wider">
                       100% OFF
                     </Text>
@@ -684,59 +630,65 @@ export default function GiveawayItem({
               </View>
             </View>
 
-            {/* Bottom Content & Action Bar */}
-            <View className="absolute bottom-0 inset-x-0 px-3.5 pb-3.5 pt-2">
-              {/* Metadata Micro-Row */}
-              <View className="flex-row items-center gap-1.5 mb-1.5 flex-wrap">
-                {Boolean(giveaway.type) && (
-                  <View className="bg-white/15 px-2 py-0.5 rounded-md border border-white/15">
-                    <Text className="text-[8px] font-montBlack text-white/95 uppercase tracking-widest">
-                      {giveaway.type}
-                    </Text>
-                  </View>
-                )}
+            {/* Bottom Frosted Glass Section */}
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(255, 255, 255, 0.16)',
+                overflow: 'hidden',
+              }}
+              className="absolute bottom-0 inset-x-0 px-3.5 py-3"
+            >
+              {/* Pixel-Aligned Blurred Backdrop */}
+              {imageUri && (
+                <Image
+                  source={{ uri: imageUri }}
+                  blurRadius={Platform.OS === 'android' ? 18 : 26}
+                  style={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: 238,
+                  }}
+                  contentFit="cover"
+                />
+              )}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundColor: 'rgba(10, 10, 14, 0.58)',
+                }}
+              />
+
+              {/* Title + Micro Badges */}
+              <View className="flex-row items-center gap-1.5 mb-1">
+                <Text
+                  numberOfLines={1}
+                  className="text-white font-montBlack text-[15px] leading-snug tracking-tight flex-1"
+                >
+                  {giveaway.title}
+                </Text>
 
                 {isNew && (
-                  <View className="bg-emerald-500/90 px-2 py-0.5 rounded-md">
-                    <Text className="text-[8px] font-montBlack text-white uppercase tracking-widest">
+                  <View className="bg-emerald-500/90 px-1.5 py-0.5 rounded-md shrink-0">
+                    <Text className="text-[8px] font-montBlack text-white uppercase tracking-wider">
                       NEW
-                    </Text>
-                  </View>
-                )}
-
-                {giveaway.keys_left && giveaway.keys_left !== 'N/A' && (
-                  <View className="bg-amber-500/25 px-2 py-0.5 rounded-md border border-amber-400/35">
-                    <Text className="text-[8px] font-montBlack text-amber-200 uppercase tracking-wider">
-                      {giveaway.keys_left} Keys
                     </Text>
                   </View>
                 )}
               </View>
 
-              {/* Hero Title */}
-              <Text
-                numberOfLines={2}
-                style={{
-                  textShadowColor: 'rgba(0, 0, 0, 0.65)',
-                  textShadowOffset: { width: 0, height: 1 },
-                  textShadowRadius: 4,
-                }}
-                className="text-white font-montBlack text-[18px] leading-snug tracking-tight mb-2.5"
-              >
-                {giveaway.title}
-              </Text>
-
-              {/* Hairline Footer Row: Price + Quick Actions + Claim Pill */}
-              <View
-                style={{
-                  borderTopWidth: 1,
-                  borderColor: 'rgba(255, 255, 255, 0.14)',
-                }}
-                className="flex-row items-center justify-between gap-2 pt-2.5"
-              >
+              {/* Price + CTA Row */}
+              <View className="flex-row items-center justify-between gap-2 mt-1">
                 <View className="shrink">
                   <View className="flex-row items-baseline gap-1.5">
-                    <Text className="font-montBlack text-base text-emerald-400 tracking-tight">
+                    <Text className="font-montBlack text-[15px] text-emerald-400 tracking-tight">
                       {t('deals.free_uppercase')}
                     </Text>
                     {hasWorth && (
@@ -746,7 +698,7 @@ export default function GiveawayItem({
                     )}
                   </View>
                   {localWorth && (
-                    <Text className="text-[9px] font-mont text-zinc-300/75 mt-0.5">
+                    <Text className="text-[9px] font-mont text-zinc-300/75">
                       Worth {localWorth}
                     </Text>
                   )}
@@ -760,8 +712,8 @@ export default function GiveawayItem({
                       backgroundColor: 'rgba(255, 255, 255, 0.14)',
                       borderColor: 'rgba(255, 255, 255, 0.22)',
                     }}
-                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
-                    iconSize="15"
+                    className="w-8 h-8 rounded-full border items-center justify-center active:opacity-70"
+                    iconSize="14"
                     inactiveColor="#ffffff"
                     hitSlop={6}
                   />
@@ -773,9 +725,9 @@ export default function GiveawayItem({
                       backgroundColor: 'rgba(255, 255, 255, 0.14)',
                       borderColor: 'rgba(255, 255, 255, 0.22)',
                     }}
-                    className="w-9 h-9 rounded-full border items-center justify-center active:opacity-70"
+                    className="w-8 h-8 rounded-full border items-center justify-center active:opacity-70"
                   >
-                    <ShareIcon size="15" color="#ffffff" variant="Outline" />
+                    <ShareIcon size="14" color="#ffffff" variant="Outline" />
                   </Pressable>
 
                   <Animated.View style={{ transform: [{ scale: claimScale }] }}>
@@ -785,9 +737,9 @@ export default function GiveawayItem({
                       onPress={handleOpenClaimSite}
                       hitSlop={4}
                       style={{ backgroundColor: accent.primary }}
-                      className="h-9 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85 shadow-md"
+                      className="h-8 px-3.5 rounded-full flex-row items-center justify-center gap-1.5 active:opacity-85"
                     >
-                      <ExportSquare size="13" color="#ffffff" variant="Bold" />
+                      <ExportSquare size="12" color="#ffffff" variant="Bold" />
                       <Text className="text-[10px] font-montBlack text-white uppercase tracking-wider">
                         {activeCtaText}
                       </Text>
@@ -1381,3 +1333,5 @@ export default function GiveawayItem({
     </>
   );
 }
+
+export default React.memo(GiveawayItem);

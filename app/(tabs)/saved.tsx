@@ -1,5 +1,4 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { getNotifee } from '@/lib/notifications';
 import {
   ScrollView,
   View,
@@ -35,6 +34,13 @@ import { ThemedText } from '@/components/ThemedText';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { useCustomTheme } from '@/context/ThemeContext';
 import { useCurrency } from '@/hooks/useCurrency';
+import { getNotifee } from '@/lib/notifications';
+import {
+  useSavedItems,
+  removeSavedItem,
+  setSavedItems,
+  clearSavedItems,
+} from '@/lib/savedStore';
 import {
   ClaimedGame,
   loadClaimedGames,
@@ -61,9 +67,7 @@ const LAYOUT_LABELS: Record<LibraryCardVariant, string> = {
   minimal: 'Minimal',
 };
 
-// Lazy-load Notifee so Web previews never crash on native-only module imports
 function getNotifeeModule(): any | null {
-  if (Platform.OS === 'web' || !NativeModules?.NotifeeApiModule) return null;
   try {
     return getNotifee();
   } catch {
@@ -439,15 +443,17 @@ export default function SavedItemsScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const layoutToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [isLoading, setIsLoading] = useState(true);
+  const { items: savedGiveaways, isLoaded: savedLoaded } = useSavedItems();
+  const [claimedLoaded, setClaimedLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<'saved' | 'claimed'>('saved');
-  const [savedGiveaways, setSavedGiveaways] = useState<any[]>([]);
   const [claimedGames, setClaimedGames] = useState<ClaimedGame[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [layoutVariant, setLayoutVariant] = useState<LibraryCardVariant>('poster');
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  const isLoading = !savedLoaded && !claimedLoaded;
 
   const backgroundColor = useThemeColor({}, 'background');
   const { themeMode, toggleTheme, amoledEnabled, accent } = useCustomTheme();
@@ -567,34 +573,33 @@ export default function SavedItemsScreen() {
     [parseEndDate]
   );
 
-  const loadLibrary = useCallback(async () => {
-    try {
-      const [storedSaved, storedClaimed] = await Promise.all([
-        AsyncStorage.getItem('saved_giveaways'),
-        loadClaimedGames(),
-      ]);
-
-      if (storedSaved) {
-        const parsed: any[] = JSON.parse(storedSaved);
-        setSavedGiveaways(parsed);
-        scheduleExpirationReminders(parsed);
-      } else {
-        setSavedGiveaways([]);
-      }
-
-      setClaimedGames(storedClaimed);
-    } catch (error) {
-      console.error('Failed to load local library:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [scheduleExpirationReminders]);
-
+  // Sync Claimed Archive on focus (Saved list stays live via lib/savedStore.ts with 0ms reads)
   useFocusEffect(
     useCallback(() => {
-      loadLibrary();
-    }, [loadLibrary])
+      let active = true;
+      loadClaimedGames()
+        .then((storedClaimed) => {
+          if (active) setClaimedGames(storedClaimed);
+        })
+        .catch((error) => {
+          console.error('Failed to load claimed archive:', error);
+        })
+        .finally(() => {
+          if (active) setClaimedLoaded(true);
+        });
+
+      return () => {
+        active = false;
+      };
+    }, [])
   );
+
+  // Schedule expiration reminders whenever saved items load or grow
+  useEffect(() => {
+    if (savedLoaded && savedGiveaways.length > 0) {
+      scheduleExpirationReminders(savedGiveaways);
+    }
+  }, [savedLoaded, savedGiveaways, scheduleExpirationReminders]);
 
   const itemMatchesFilterId = useCallback((item: any, filterId: string) => {
     if (filterId === 'all') return true;
@@ -684,21 +689,20 @@ export default function SavedItemsScreen() {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 
     const remainingActive = savedGiveaways.filter((item) => !isItemExpired(item));
-    setSavedGiveaways(remainingActive);
+    setSavedItems(remainingActive);
 
     try {
-      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(remainingActive));
       const notifee = getNotifeeModule()?.default;
       if (notifee) {
         await Promise.all(
-          expiredItems.map((item) => {
+          expiredItems.map((item: any) => {
             const id = item.id || item.dealID;
             return notifee.cancelNotification(`giveaway_${id}`).catch(() => {});
           })
         );
       }
     } catch (error) {
-      console.error('Failed to prune expired giveaways:', error);
+      console.error('Failed to cancel expired giveaway reminders:', error);
     }
   };
 
@@ -709,7 +713,7 @@ export default function SavedItemsScreen() {
     const itemId = item.id || item.dealID;
     try {
       const result = await markItemAsClaimed({ ...item, id: itemId });
-      setSavedGiveaways(result.saved);
+      setSavedItems(result.saved, false);
       setClaimedGames(result.claimed);
       const notifee = getNotifeeModule()?.default;
       if (notifee) {
@@ -726,7 +730,7 @@ export default function SavedItemsScreen() {
 
     try {
       const result = await restoreClaimedToSaved(itemId);
-      setSavedGiveaways(result.saved);
+      setSavedItems(result.saved, false);
       setClaimedGames(result.claimed);
     } catch (error) {
       console.error('Failed to restore claimed game:', error);
@@ -763,20 +767,14 @@ export default function SavedItemsScreen() {
     }
   };
 
-  const handleToggleSave = async (giveawayId: string | number) => {
+  const handleToggleSave = (giveawayId: string | number) => {
     triggerHaptic('medium');
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    const updatedList = savedGiveaways.filter((item) => (item.id || item.dealID) !== giveawayId);
-    setSavedGiveaways(updatedList);
+    removeSavedItem(giveawayId);
 
-    try {
-      await AsyncStorage.setItem('saved_giveaways', JSON.stringify(updatedList));
-      const notifee = getNotifeeModule()?.default;
-      if (notifee) {
-        await notifee.cancelNotification(`giveaway_${giveawayId}`).catch(() => {});
-      }
-    } catch (error) {
-      console.error('Error updating saved list in AsyncStorage:', error);
+    const notifee = getNotifeeModule()?.default;
+    if (notifee) {
+      notifee.cancelNotification(`giveaway_${giveawayId}`).catch(() => {});
     }
   };
 
@@ -787,14 +785,13 @@ export default function SavedItemsScreen() {
 
     try {
       if (activeTab === 'saved') {
-        await AsyncStorage.removeItem('saved_giveaways');
+        clearSavedItems();
         await AsyncStorage.removeItem('scheduled_reminder_ids');
         const notifee = getNotifeeModule()?.default;
         if (notifee) {
           await notifee.cancelAllNotifications().catch(() => {});
           await notifee.cancelTriggerNotifications().catch(() => {});
         }
-        setSavedGiveaways([]);
       } else {
         await clearClaimedArchive();
         setClaimedGames([]);
@@ -1331,7 +1328,7 @@ export default function SavedItemsScreen() {
             </View>
           ) : (
             <View className="w-full mb-20">
-              {filteredGiveaways.map((item) => {
+              {filteredGiveaways.map((item: any) => {
                 const isDeal = Boolean(
                   item.dealID ||
                     item.savings ||

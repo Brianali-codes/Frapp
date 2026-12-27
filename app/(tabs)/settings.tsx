@@ -15,6 +15,16 @@ import {
   TextInput,
   Share as RNShare,
 } from 'react-native';
+import TimerStart from 'iconsax-react-nativejs/dist/cjs/TimerStart';
+import {
+  AlertRules,
+  DEFAULT_ALERT_RULES,
+  MAX_WATCHLIST_KEYWORDS,
+  formatAlertRulesSummary,
+  formatHourLabel,
+  loadAlertRules,
+  saveAlertRules,
+} from '@/lib/alertRules';
 import ColorSwatch from 'iconsax-react-nativejs/dist/cjs/ColorSwatch';
 import ArchiveAdd from 'iconsax-react-nativejs/dist/cjs/ArchiveAdd';
 import Moon from 'iconsax-react-nativejs/dist/cjs/Moon';
@@ -88,7 +98,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   hi: 'हिन्दी',
 };
 
-const CURRENT_VERSION = 'v1.1.7';
+const CURRENT_VERSION = 'v1.1.8';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -139,6 +149,65 @@ export default function SettingsScreen() {
   const handleSaveNotifPrefs = async () => {
     await saveNotificationPrefs(notifPrefs);
     setNotifPrefsModalVisible(false);
+    if (notificationsEnabled) {
+      await scheduleAllGiveawayTimers();
+    }
+  };
+  const [alertRules, setAlertRules] = useState<AlertRules>(DEFAULT_ALERT_RULES);
+  const [alertRulesModalVisible, setAlertRulesModalVisible] = useState(false);
+  const [keywordInput, setKeywordInput] = useState('');
+
+  useEffect(() => {
+    loadAlertRules().then(setAlertRules);
+  }, []);
+
+  const handleStepQuietHour = (field: 'startHour' | 'endHour', delta: 1 | -1) => {
+    setAlertRules((prev) => ({
+      ...prev,
+      quietHours: {
+        ...prev.quietHours,
+        [field]: (prev.quietHours[field] + delta + 24) % 24,
+      },
+    }));
+  };
+
+  const handleAddWatchlistKeyword = (overrideTerm?: string) => {
+    const raw = (overrideTerm ?? keywordInput).trim();
+    if (!raw) return;
+
+    const incoming = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+
+    if (incoming.length === 0) return;
+
+    setAlertRules((prev) => {
+      const existingLower = new Set(prev.keywords.map((k) => k.toLowerCase()));
+      const merged = [...prev.keywords];
+      for (const word of incoming) {
+        if (!existingLower.has(word.toLowerCase()) && merged.length < MAX_WATCHLIST_KEYWORDS) {
+          existingLower.add(word.toLowerCase());
+          merged.push(word);
+        }
+      }
+      return { ...prev, keywords: merged };
+    });
+
+    if (!overrideTerm) setKeywordInput('');
+  };
+
+  const handleRemoveWatchlistKeyword = (keyword: string) => {
+    setAlertRules((prev) => ({
+      ...prev,
+      keywords: prev.keywords.filter((k) => k !== keyword),
+    }));
+  };
+
+  const handleSaveAlertRules = async () => {
+    const saved = await saveAlertRules(alertRules);
+    setAlertRules(saved);
+    setAlertRulesModalVisible(false);
     if (notificationsEnabled) {
       await scheduleAllGiveawayTimers();
     }
@@ -786,6 +855,32 @@ export default function SettingsScreen() {
                   numberOfLines={1}
                 >
                   {formatNotificationPrefsSummary(notifPrefs)}
+                </ThemedText>
+              </View>
+            </View>
+            <ArrowRight2 size="14" color="#a1a1aa" />
+          </Pressable>
+
+              <Divider className="opacity-10 bg-zinc-400 dark:bg-zinc-500 mx-3" />
+
+          {/* QUIET HOURS & KEYWORD WATCHLIST ROW */}
+          <Pressable
+            onPress={() => setAlertRulesModalVisible(true)}
+            className="flex-row items-center justify-between p-3 active:opacity-60"
+          >
+            <View className="flex-row items-center gap-3 flex-1 pr-4">
+              <View className={`w-8 h-8 rounded-xl items-center justify-center ${iconWrapperBg}`}>
+                <TimerStart size="18" color={monochromeIconColor} variant="Broken" />
+              </View>
+              <View className="flex-1">
+                <ThemedText className="font-montBold text-sm">
+                  {t('preferences.alertRulesTitle', 'Quiet Hours & Watchlist')}
+                </ThemedText>
+                <ThemedText
+                  className="text-[11px] text-zinc-400 mt-0.5 font-mont"
+                  numberOfLines={1}
+                >
+                  {formatAlertRulesSummary(alertRules)}
                 </ThemedText>
               </View>
             </View>
@@ -1985,6 +2080,322 @@ export default function SettingsScreen() {
                 className="w-full mt-2"
               />
             )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* QUIET HOURS & KEYWORD WATCHLIST MODAL */}
+      <Modal
+        visible={alertRulesModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAlertRulesModalVisible(false)}
+      >
+        <View className="flex-1 bg-black/60 justify-center items-center px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setAlertRulesModalVisible(false)}
+          />
+          <View
+            style={{
+              backgroundColor: modalBgColor,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+              borderWidth: 1,
+              maxHeight: '84%',
+            }}
+            className="w-full rounded-3xl p-5 shadow-2xl"
+          >
+            <View className="flex-row items-center justify-between mb-1">
+              <ThemedText className="font-montBlack text-base tracking-tight">
+                Quiet Hours & Watchlist
+              </ThemedText>
+              <Pressable
+                onPress={() => setAlertRulesModalVisible(false)}
+                hitSlop={10}
+                className="active:opacity-60"
+              >
+                <CloseCircle size="22" color={isDark ? '#a1a1aa' : '#71717a'} variant="Broken" />
+              </Pressable>
+            </View>
+
+            <ThemedText className="font-mont text-[11px] text-zinc-400 mb-4">
+              Mute alerts while you sleep and prioritize drops matching your favorite genres or titles.
+            </ThemedText>
+
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+              {/* QUIET HOURS SECTION */}
+              <View
+                style={{
+                  backgroundColor: cardBgColor,
+                  borderColor: adaptiveBorderColor,
+                  borderWidth: 1,
+                }}
+                className="rounded-2xl p-3.5 mb-4"
+              >
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-1 pr-3">
+                    <ThemedText className="font-montBold text-sm">
+                      Quiet Hours
+                    </ThemedText>
+                    <ThemedText className="font-mont text-[11px] text-zinc-400 mt-0.5">
+                      Shift night alerts to when you wake up
+                    </ThemedText>
+                  </View>
+                  <Pressable
+                    onPress={() =>
+                      setAlertRules((prev) => ({
+                        ...prev,
+                        quietHours: {
+                          ...prev.quietHours,
+                          enabled: !prev.quietHours.enabled,
+                        },
+                      }))
+                    }
+                    hitSlop={10}
+                    className="active:opacity-60"
+                  >
+                    {alertRules.quietHours.enabled ? (
+                      <ToggleOnCircle size="40" color={accent.soft} variant="Bold" />
+                    ) : (
+                      <ToggleOffCircle
+                        size="40"
+                        color={isDark ? '#52525b' : '#a1a1aa'}
+                        variant="Outline"
+                      />
+                    )}
+                  </Pressable>
+                </View>
+
+                {alertRules.quietHours.enabled && (
+                  <View className="mt-3 pt-3 border-t border-zinc-500/15">
+                    <View className="flex-row gap-2.5">
+                      {/* Start Hour Stepper */}
+                      <View
+                        style={{
+                          backgroundColor: modalBgColor,
+                          borderColor: adaptiveBorderColor,
+                          borderWidth: 1,
+                        }}
+                        className="flex-1 rounded-xl p-2.5"
+                      >
+                        <ThemedText className="text-[10px] font-montBold uppercase tracking-wider text-zinc-400 text-center mb-1.5">
+                          Starts
+                        </ThemedText>
+                        <View className="flex-row items-center justify-between">
+                          <Pressable
+                            onPress={() => handleStepQuietHour('startHour', -1)}
+                            hitSlop={8}
+                            style={{ backgroundColor: cardBgColor }}
+                            className="w-7 h-7 rounded-lg items-center justify-center active:opacity-60"
+                          >
+                            <ThemedText className="font-montBlack text-sm">-</ThemedText>
+                          </Pressable>
+                          <ThemedText className="font-montBlack text-xs">
+                            {formatHourLabel(alertRules.quietHours.startHour)}
+                          </ThemedText>
+                          <Pressable
+                            onPress={() => handleStepQuietHour('startHour', 1)}
+                            hitSlop={8}
+                            style={{ backgroundColor: cardBgColor }}
+                            className="w-7 h-7 rounded-lg items-center justify-center active:opacity-60"
+                          >
+                            <ThemedText className="font-montBlack text-sm">+</ThemedText>
+                          </Pressable>
+                        </View>
+                      </View>
+
+                      {/* End Hour Stepper */}
+                      <View
+                        style={{
+                          backgroundColor: modalBgColor,
+                          borderColor: adaptiveBorderColor,
+                          borderWidth: 1,
+                        }}
+                        className="flex-1 rounded-xl p-2.5"
+                      >
+                        <ThemedText className="text-[10px] font-montBold uppercase tracking-wider text-zinc-400 text-center mb-1.5">
+                          Ends
+                        </ThemedText>
+                        <View className="flex-row items-center justify-between">
+                          <Pressable
+                            onPress={() => handleStepQuietHour('endHour', -1)}
+                            hitSlop={8}
+                            style={{ backgroundColor: cardBgColor }}
+                            className="w-7 h-7 rounded-lg items-center justify-center active:opacity-60"
+                          >
+                            <ThemedText className="font-montBlack text-sm">-</ThemedText>
+                          </Pressable>
+                          <ThemedText className="font-montBlack text-xs">
+                            {formatHourLabel(alertRules.quietHours.endHour)}
+                          </ThemedText>
+                          <Pressable
+                            onPress={() => handleStepQuietHour('endHour', 1)}
+                            hitSlop={8}
+                            style={{ backgroundColor: cardBgColor }}
+                            className="w-7 h-7 rounded-lg items-center justify-center active:opacity-60"
+                          >
+                            <ThemedText className="font-montBlack text-sm">+</ThemedText>
+                          </Pressable>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Quick Presets */}
+                    <View className="flex-row flex-wrap gap-1.5 mt-2.5">
+                      {[
+                        { label: '10 PM – 7 AM', start: 22, end: 7 },
+                        { label: '11 PM – 8 AM', start: 23, end: 8 },
+                        { label: '12 AM – 7 AM', start: 0, end: 7 },
+                      ].map((preset) => {
+                        const isMatch =
+                          alertRules.quietHours.startHour === preset.start &&
+                          alertRules.quietHours.endHour === preset.end;
+                        return (
+                          <Pressable
+                            key={preset.label}
+                            onPress={() =>
+                              setAlertRules((prev) => ({
+                                ...prev,
+                                quietHours: {
+                                  ...prev.quietHours,
+                                  startHour: preset.start,
+                                  endHour: preset.end,
+                                },
+                              }))
+                            }
+                            style={{
+                              backgroundColor: isMatch ? accent.primary : modalBgColor,
+                              borderColor: isMatch ? accent.primary : adaptiveBorderColor,
+                              borderWidth: 1,
+                            }}
+                            className="px-2.5 py-1 rounded-full active:opacity-75"
+                          >
+                            <ThemedText
+                              style={{
+                                color: isMatch ? '#ffffff' : isDark ? '#d4d4d8' : '#3f3f46',
+                              }}
+                              className="text-[10px] font-montBold"
+                            >
+                              {preset.label}
+                            </ThemedText>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              {/* KEYWORD WATCHLIST SECTION */}
+              <View className="flex-row items-center justify-between mb-1.5">
+                <ThemedText
+                  style={{ color: accent.soft }}
+                  className="text-[11px] font-montBold uppercase tracking-wider"
+                >
+                  Keyword Watchlist
+                </ThemedText>
+                <ThemedText className="text-[10px] font-montBold text-zinc-400">
+                  {alertRules.keywords.length}/{MAX_WATCHLIST_KEYWORDS}
+                </ThemedText>
+              </View>
+
+              <ThemedText className="font-mont text-[11px] text-zinc-400 mb-2.5">
+                Drops matching these words get prioritized in your daily alerts.
+              </ThemedText>
+
+              <View className="flex-row items-center gap-2 mb-3">
+                <TextInput
+                  value={keywordInput}
+                  onChangeText={setKeywordInput}
+                  onSubmitEditing={() => handleAddWatchlistKeyword()}
+                  placeholder="e.g. Co-op, RPG, Souls, Warhammer"
+                  placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                  returnKeyType="done"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{
+                    backgroundColor: cardBgColor,
+                    borderColor: adaptiveBorderColor,
+                    color: isDark ? '#ffffff' : '#18181b',
+                  }}
+                  className="flex-1 rounded-xl px-3.5 py-2.5 border font-mont text-xs"
+                />
+                <Pressable
+                  onPress={() => handleAddWatchlistKeyword()}
+                  style={{ backgroundColor: accent.primary }}
+                  className="px-4 py-2.5 rounded-xl active:opacity-80"
+                >
+                  <ThemedText style={{ color: '#ffffff' }} className="font-montBlack text-xs">
+                    Add
+                  </ThemedText>
+                </Pressable>
+              </View>
+
+              {alertRules.keywords.length > 0 ? (
+                <View className="flex-row flex-wrap gap-1.5 mb-4">
+                  {alertRules.keywords.map((kw) => (
+                    <View
+                      key={kw}
+                      style={{
+                        backgroundColor: accent.tintBg,
+                        borderColor: accent.primary,
+                        borderWidth: 1,
+                      }}
+                      className="flex-row items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-full"
+                    >
+                      <ThemedText
+                        style={{ color: isDark ? accent.iconDark : accent.iconLight }}
+                        className="text-xs font-montBold"
+                      >
+                        {kw}
+                      </ThemedText>
+                      <Pressable
+                        onPress={() => handleRemoveWatchlistKeyword(kw)}
+                        hitSlop={8}
+                        className="active:opacity-60"
+                      >
+                        <CloseCircle
+                          size="14"
+                          color={isDark ? accent.iconDark : accent.iconLight}
+                          variant="Bold"
+                        />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View className="mb-4">
+                  <ThemedText className="text-[10px] font-montBold text-zinc-400 mb-2">
+                    Quick add:
+                  </ThemedText>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {['Co-op', 'RPG', 'Indie', 'Horror', 'Strategy'].map((suggestion) => (
+                      <Pressable
+                        key={suggestion}
+                        onPress={() => handleAddWatchlistKeyword(suggestion)}
+                        style={{
+                          backgroundColor: cardBgColor,
+                          borderColor: adaptiveBorderColor,
+                          borderWidth: 1,
+                        }}
+                        className="px-3 py-1.5 rounded-full active:opacity-70"
+                      >
+                        <ThemedText className="text-[11px] font-montBold opacity-80">
+                          + {suggestion}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            <Button
+              type="primary"
+              text="Save & Reschedule Alerts"
+              onPress={handleSaveAlertRules}
+              className="w-full mt-2"
+            />
           </View>
         </View>
       </Modal>

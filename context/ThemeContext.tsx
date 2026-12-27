@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useColorScheme as useDeviceColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -12,15 +12,10 @@ export type AccentColorId = 'purple' | 'emerald' | 'crimson' | 'cyan' | 'amber';
 export interface AccentPalette {
   id: AccentColorId;
   label: string;
-  /** Primary button / active capsule / pill background (pairs with white text) */
   primary: string;
-  /** Bright toggle / highlight accent */
   soft: string;
-  /** Icon tint on light mode cards */
   iconLight: string;
-  /** Icon tint on dark mode cards */
   iconDark: string;
-  /** Translucent badge/chip background */
   tintBg: string;
 }
 
@@ -103,7 +98,6 @@ export function CustomThemeProvider({ children }: { children: React.ReactNode })
   const [accentColor, setAccentColorState] = useState<AccentColorId>('purple');
   const [isThemeLoaded, setIsThemeLoaded] = useState(false);
 
-  // 1. Load saved theme, AMOLED & accent preferences on app start
   useEffect(() => {
     async function loadTheme() {
       try {
@@ -132,61 +126,59 @@ export function CustomThemeProvider({ children }: { children: React.ReactNode })
     loadTheme();
   }, []);
 
-  // 2. Toggle light/dark mode
-  const toggleTheme = async () => {
-    const nextTheme: ThemeMode = themeMode === 'light' ? 'dark' : 'light';
-    setThemeMode(nextTheme);
+  const toggleTheme = useCallback(() => {
+    setThemeMode((prev) => {
+      const next: ThemeMode = prev === 'light' ? 'dark' : 'light';
+      AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch((error) =>
+        console.error('Failed to save theme to AsyncStorage:', error)
+      );
+      return next;
+    });
+  }, []);
 
-    try {
-      await AsyncStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch (error) {
-      console.error('Failed to save theme to AsyncStorage:', error);
-    }
-  };
-
-  // 3. Toggle AMOLED True-Black mode (auto-switches to dark mode if enabled)
-  const toggleAmoled = async () => {
-    const nextAmoled = !amoledEnabled;
-    setAmoledEnabled(nextAmoled);
-
-    try {
-      await AsyncStorage.setItem(AMOLED_STORAGE_KEY, nextAmoled ? 'true' : 'false');
-
-      if (nextAmoled && themeMode !== 'dark') {
-        setThemeMode('dark');
-        await AsyncStorage.setItem(THEME_STORAGE_KEY, 'dark');
+  const toggleAmoled = useCallback(() => {
+    setAmoledEnabled((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem(AMOLED_STORAGE_KEY, next ? 'true' : 'false').catch((error) =>
+        console.error('Failed to save AMOLED preference:', error)
+      );
+      if (next) {
+        setThemeMode((curr) => {
+          if (curr !== 'dark') {
+            AsyncStorage.setItem(THEME_STORAGE_KEY, 'dark').catch(() => {});
+            return 'dark';
+          }
+          return curr;
+        });
       }
-    } catch (error) {
-      console.error('Failed to save AMOLED preference to AsyncStorage:', error);
-    }
-  };
+      return next;
+    });
+  }, []);
 
-  // 4. Select & persist app accent color
-  const setAccentColor = async (next: AccentColorId) => {
+  const setAccentColor = useCallback(async (next: AccentColorId) => {
     setAccentColorState(next);
     try {
       await AsyncStorage.setItem(ACCENT_STORAGE_KEY, next);
     } catch (error) {
       console.error('Failed to save accent color to AsyncStorage:', error);
     }
-  };
+  }, []);
 
-  return (
-    <ThemeContext.Provider
-      value={{
-        themeMode,
-        toggleTheme,
-        amoledEnabled,
-        toggleAmoled,
-        accentColor,
-        accent: ACCENT_PRESETS[accentColor],
-        setAccentColor,
-        isThemeLoaded,
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
+  const value = useMemo<ThemeContextType>(
+    () => ({
+      themeMode,
+      toggleTheme,
+      amoledEnabled,
+      toggleAmoled,
+      accentColor,
+      accent: ACCENT_PRESETS[accentColor],
+      setAccentColor,
+      isThemeLoaded,
+    }),
+    [themeMode, toggleTheme, amoledEnabled, toggleAmoled, accentColor, setAccentColor, isThemeLoaded]
   );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useCustomTheme() {

@@ -1,6 +1,12 @@
 import { Alert, NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { openDealLink } from '@/lib/openDealLink';
+import {
+  loadAlertRules,
+  shiftOutOfQuietHours,
+  findWatchlistMatch,
+  QuietHoursConfig,
+} from '@/lib/alertRules';
 
 const CHANNEL_ID = 'giveaway_alerts';
 const ALARM_PROMPT_KEY = '@exact_alarm_prompted';
@@ -86,6 +92,7 @@ interface AlertCandidate {
   body: string;
   imageUrl?: string;
   openUrl: string;
+  matchedKeyword?: string | null;
 }
 
 let lastHandledNotificationKey: string | null = null;
@@ -242,7 +249,7 @@ export const formatNotificationPrefsSummary = (prefs: NotificationPrefs): string
   return `${sources.join(' + ')} • ${storeScope}`;
 };
 
-const generateTimeOfDayTimestamps = (): number[] => {
+const generateTimeOfDayTimestamps = (quietHours?: QuietHoursConfig): number[] => {
   const timestamps: number[] = [];
   const now = new Date();
 
@@ -265,15 +272,32 @@ const generateTimeOfDayTimestamps = (): number[] => {
       target.setDate(target.getDate() + 1);
     }
 
-    timestamps.push(target.getTime());
+    let ts = target.getTime();
+    if (quietHours?.enabled) {
+      ts = shiftOutOfQuietHours(ts, quietHours);
+    }
+
+    timestamps.push(ts);
   });
 
-  return timestamps.sort((a, b) => a - b);
+  // Sort and stagger any slots that shifted into the same wake-up window (min 45 min apart)
+  const sorted = timestamps.sort((a, b) => a - b);
+  const MIN_GAP_MS = 45 * 60 * 1000;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] < MIN_GAP_MS) {
+      sorted[i] = sorted[i - 1] + MIN_GAP_MS;
+    }
+  }
+
+  return sorted;
 };
 
 const shuffle = <T,>(items: T[]): T[] => [...items].sort(() => 0.5 - Math.random());
 
-async function fetchGiveawayCandidates(platforms: string[]): Promise<AlertCandidate[]> {
+async function fetchGiveawayCandidates(
+  platforms: string[],
+  keywords: string[] = []
+): Promise<AlertCandidate[]> {
   try {
     const cleanPlatforms = platforms
       .map((p) => String(p).trim().toLowerCase())
@@ -300,21 +324,28 @@ async function fetchGiveawayCandidates(platforms: string[]): Promise<AlertCandid
         : data.filter((item: any) => {
             const haystack = String(item?.platforms || '').toLowerCase();
             return cleanPlatforms.some((slug) => {
-              const keywords = GAMERPOWER_PLATFORM_KEYWORDS[slug] || [slug];
-              return keywords.some((kw) => haystack.includes(kw));
+              const kwList = GAMERPOWER_PLATFORM_KEYWORDS[slug] || [slug];
+              return kwList.some((kw) => haystack.includes(kw));
             });
           });
 
-    return filtered.slice(0, 15).map((item: any) => ({
-      kind: 'giveaway',
-      title: item?.title ? `Free: ${item.title}` : 'New Giveaway Drop!',
-      body:
-        item?.worth && item.worth !== 'N/A'
-          ? `Worth ${item.worth} • Free on ${item.platforms || 'PC'}`
-          : item?.description || 'Tap to claim before stock runs out!',
-      imageUrl: item?.image || item?.thumbnail || undefined,
-      openUrl: item?.open_giveaway_url || '',
-    }));
+    return filtered.slice(0, 25).map((item: any) => {
+      const rawTitle = String(item?.title || '');
+      const matchedKeyword = findWatchlistMatch(rawTitle, item?.description, keywords);
+      const baseTitle = rawTitle ? `Free: ${rawTitle}` : 'New Giveaway Drop!';
+
+      return {
+        kind: 'giveaway',
+        title: matchedKeyword ? `Watchlist (${matchedKeyword}) • ${baseTitle}` : baseTitle,
+        body:
+          item?.worth && item.worth !== 'N/A'
+            ? `Worth ${item.worth} • Free on ${item.platforms || 'PC'}`
+            : item?.description || 'Tap to claim before stock runs out!',
+        imageUrl: item?.image || item?.thumbnail || undefined,
+        openUrl: item?.open_giveaway_url || '',
+        matchedKeyword,
+      };
+    });
   } catch (err) {
     console.warn('Failed to fetch giveaway alerts:', err);
     return [];
@@ -323,7 +354,8 @@ async function fetchGiveawayCandidates(platforms: string[]): Promise<AlertCandid
 
 async function fetchCrazyDealCandidates(
   storeIds: string[],
-  minDiscount: number
+  minDiscount: number,
+  keywords: string[] = []
 ): Promise<AlertCandidate[]> {
   try {
     const normalizedStoreIds = storeIds
@@ -333,7 +365,7 @@ async function fetchCrazyDealCandidates(
     const params = new URLSearchParams({
       sortBy: 'Savings',
       onSale: '1',
-      pageSize: '25',
+      pageSize: '30',
     });
 
     if (normalizedStoreIds.length > 0) {
@@ -358,24 +390,60 @@ async function fetchCrazyDealCandidates(
           normalizedStoreIds.includes(String(deal?.storeID));
         return storeMatch && savings >= minDiscount && salePrice > 0;
       })
-      .slice(0, 15)
+      .slice(0, 25)
       .map((deal: any) => {
         const savings = Math.round(parseFloat(deal.savings));
         const storeName = CHEAPSHARK_STORE_NAMES[String(deal.storeID)] || 'PC Store';
+        const rawTitle = String(deal?.title || '');
+        const matchedKeyword = findWatchlistMatch(rawTitle, storeName, keywords);
+        const baseTitle = `${savings}% OFF: ${rawTitle}`;
+
         return {
           kind: 'deal',
-          title: `🔥 ${savings}% OFF: ${deal.title}`,
+          title: matchedKeyword ? `Watchlist (${matchedKeyword}) • ${baseTitle}` : baseTitle,
           body: `Now $${deal.salePrice} (was $${deal.normalPrice}) • ${storeName}`,
           imageUrl: deal.thumb || undefined,
           openUrl: deal.dealID
             ? `https://www.cheapshark.com/redirect?dealID=${deal.dealID}`
             : '',
+          matchedKeyword,
         };
       });
   } catch (err) {
     console.warn('Failed to fetch crazy deal alerts:', err);
     return [];
   }
+}
+
+function pickPrioritizedAlerts(
+  giveawayPool: AlertCandidate[],
+  dealPool: AlertCandidate[],
+  limit = 3
+): AlertCandidate[] {
+  const watchlistHits = shuffle([
+    ...giveawayPool.filter((g) => Boolean(g.matchedKeyword)),
+    ...dealPool.filter((d) => Boolean(d.matchedKeyword)),
+  ]);
+
+  const regularGiveaways = shuffle(giveawayPool.filter((g) => !g.matchedKeyword));
+  const regularDeals = shuffle(dealPool.filter((d) => !d.matchedKeyword));
+
+  const selected: AlertCandidate[] = [];
+
+  // 1. Prioritize local watchlist keyword matches first
+  for (const hit of watchlistHits) {
+    if (selected.length >= limit) break;
+    selected.push(hit);
+  }
+
+  // 2. Fill remaining slots by interleaving giveaways and deals
+  const maxLen = Math.max(regularGiveaways.length, regularDeals.length);
+  for (let i = 0; i < maxLen && selected.length < limit; i++) {
+    if (regularGiveaways[i]) selected.push(regularGiveaways[i]);
+    if (regularDeals[i] && selected.length < limit) selected.push(regularDeals[i]);
+  }
+
+  return selected;
 }
 
 export const checkBackgroundDeliveryHealth = async (): Promise<void> => {
@@ -436,29 +504,20 @@ export const scheduleAllGiveawayTimers = async () => {
       await notifee.cancelNotification(`giveaway-random-${i}`);
     }
 
-    const prefs = await loadNotificationPrefs();
+    const [prefs, rules] = await Promise.all([loadNotificationPrefs(), loadAlertRules()]);
     if (!prefs.includeGiveaways && !prefs.includeDeals) return;
 
     const [giveawayPool, dealPool] = await Promise.all([
       prefs.includeGiveaways
-        ? fetchGiveawayCandidates(prefs.giveawayPlatforms)
+        ? fetchGiveawayCandidates(prefs.giveawayPlatforms, rules.keywords)
         : Promise.resolve([]),
       prefs.includeDeals
-        ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount)
+        ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount, rules.keywords)
         : Promise.resolve([]),
     ]);
 
-    const shuffledGiveaways = shuffle(giveawayPool);
-    const shuffledDeals = shuffle(dealPool);
-    const mixed: AlertCandidate[] = [];
-    const maxLen = Math.max(shuffledGiveaways.length, shuffledDeals.length);
-
-    for (let i = 0; i < maxLen && mixed.length < 3; i++) {
-      if (shuffledGiveaways[i]) mixed.push(shuffledGiveaways[i]);
-      if (shuffledDeals[i] && mixed.length < 3) mixed.push(shuffledDeals[i]);
-    }
-
-    const timeOfDayTimestamps = generateTimeOfDayTimestamps();
+    const mixed = pickPrioritizedAlerts(giveawayPool, dealPool, 3);
+    const timeOfDayTimestamps = generateTimeOfDayTimestamps(rules.quietHours);
 
     for (let i = 0; i < timeOfDayTimestamps.length; i++) {
       const timestamp = timeOfDayTimestamps[i];
@@ -494,6 +553,7 @@ export const scheduleAllGiveawayTimers = async () => {
           data: {
             openUrl: item?.openUrl || '',
             kind: item?.kind || 'giveaway',
+            watchlistMatch: item?.matchedKeyword || '',
           },
         },
         {
@@ -532,31 +592,29 @@ export const initNotifications = async () => {
 };
 
 /**
- * DEV ONLY: Logs prefs + matched items to Metro.
+ * DEV ONLY: Logs prefs + rules + matched items to Metro.
  * Fires real Notifee notifications on dev APK, or shows an Alert preview in Expo Go.
  */
 export const testNotificationPrefsNow = async () => {
-  const prefs = await loadNotificationPrefs();
+  const [prefs, rules] = await Promise.all([loadNotificationPrefs(), loadAlertRules()]);
 
   console.log('\n========== [FRAPP NOTIF DEBUG] ==========');
   console.log('Saved Prefs:', JSON.stringify(prefs, null, 2));
+  console.log('Alert Rules:', JSON.stringify(rules, null, 2));
 
   const [giveaways, deals] = await Promise.all([
     prefs.includeGiveaways
-      ? fetchGiveawayCandidates(prefs.giveawayPlatforms)
+      ? fetchGiveawayCandidates(prefs.giveawayPlatforms, rules.keywords)
       : Promise.resolve([]),
     prefs.includeDeals
-      ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount)
+      ? fetchCrazyDealCandidates(prefs.dealStoreIds, prefs.minDealDiscount, rules.keywords)
       : Promise.resolve([]),
   ]);
 
-  console.log(`Matched Giveaways: ${giveaways.length}`);
-  if (giveaways[0]) console.log('  Sample Giveaway:', giveaways[0].title, '|', giveaways[0].body);
+  const watchlistMatches = [...giveaways, ...deals].filter((c) => Boolean(c.matchedKeyword));
+  console.log(`Matched Giveaways: ${giveaways.length} | Matched Deals: ${deals.length} | Watchlist Hits: ${watchlistMatches.length}`);
 
-  console.log(`Matched Crazy Deals: ${deals.length}`);
-  if (deals[0]) console.log('  Sample Deal:', deals[0].title, '|', deals[0].body);
-
-  const previews = [giveaways[0], deals[0]].filter(Boolean) as AlertCandidate[];
+  const previews = pickPrioritizedAlerts(giveaways, deals, 2);
 
   if (previews.length === 0) {
     console.log('=========================================\n');
