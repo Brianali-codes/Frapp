@@ -1,4 +1,3 @@
-@'
 const { withGradleProperties } = require('expo/config-plugins');
 
 module.exports = function withArm64Only(config) {
